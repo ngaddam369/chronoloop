@@ -355,7 +355,7 @@ mod tests {
         let survey = swept(SEEDS, WORKERS, |_| Ok(Outcome::Pass));
 
         assert_eq!(survey.swept(), SEEDS);
-        assert!(survey.broke().is_empty());
+        assert_eq!(survey.broke(), []);
     }
 
     #[test]

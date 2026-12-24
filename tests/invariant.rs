@@ -156,7 +156,7 @@ fn a_run_that_holds_up_breaks_no_safety_invariant() {
     let short = Invariant::safety(reason("a round closed short"), every_round_reaches_quorum);
 
     assert_eq!(outcome, Outcome::Pass);
-    assert!(checked(&trace, &store, &[short]).is_empty());
+    assert_eq!(checked(&trace, &store, &[short]), Vec::new());
 }
 
 #[test]

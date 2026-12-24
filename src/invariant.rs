@@ -444,7 +444,10 @@ mod tests {
     #[test]
     fn safety_that_always_holds_is_never_broken() {
         let (trace, store) = traced_a(&[(0, true), (1, true)]);
-        assert!(checked(&trace, &store, &[Invariant::safety(reason("a fell"), a)]).is_empty());
+        assert_eq!(
+            checked(&trace, &store, &[Invariant::safety(reason("a fell"), a)]),
+            Vec::new()
+        );
     }
 
     #[test]
@@ -580,7 +583,10 @@ mod tests {
     #[test]
     fn nothing_is_broken_by_a_trace_of_no_steps() {
         let late = Invariant::liveness(reason("a stayed down"), Duration::ZERO, a);
-        assert!(checked(&Trace::new(0, Vec::new()), &StateStore::new(), &[late]).is_empty());
+        assert_eq!(
+            checked(&Trace::new(0, Vec::new()), &StateStore::new(), &[late]),
+            Vec::new()
+        );
     }
 
     #[test]

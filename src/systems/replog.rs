@@ -1854,14 +1854,14 @@ mod tests {
             "two of five is not a majority"
         );
         assert_eq!(asking.recorded.term, 4);
-        assert!(sent(&one).is_empty());
+        assert_eq!(sent(&one), Vec::new());
         let refused = asking.on_message(peer(3), pre_voted(4, 5, Ballot::Refused));
         assert_eq!(
             asking.recorded.role,
             Role::Follower,
             "a refusal counts for nothing"
         );
-        assert!(sent(&refused).is_empty());
+        assert_eq!(sent(&refused), Vec::new());
 
         let out = asking.on_message(peer(1), pre_voted(4, 5, Ballot::Granted));
         assert_eq!(asking.recorded.term, 5);
@@ -2415,7 +2415,7 @@ mod tests {
             Role::Candidate,
             "two of five is not a majority"
         );
-        assert!(one.notes.is_empty());
+        assert_eq!(one.notes, Vec::new());
 
         let refused = candidate.on_message(
             peer(2),
@@ -2429,7 +2429,7 @@ mod tests {
             Role::Candidate,
             "a refusal counts for nothing"
         );
-        assert!(refused.notes.is_empty());
+        assert_eq!(refused.notes, Vec::new());
 
         let won = candidate.on_message(peer(3), granted);
         assert_eq!(candidate.recorded.role, Role::Leader);
@@ -2635,7 +2635,7 @@ mod tests {
         follower.recorded.term = 4;
         let out = follower.on_message(peer(0), append(3, 0, 0, vec![command(3, 1)], 0));
 
-        assert!(follower.recorded.log.is_empty());
+        assert_eq!(follower.recorded.log, Vec::new());
         assert_eq!(
             sent(&out),
             [(
@@ -2722,7 +2722,7 @@ mod tests {
 
         let again = leading.on_message(asker(0), Message::Submit { command: 4 });
         assert_eq!(leading.recorded.log.len(), 2, "a retry is not taken twice");
-        assert!(again.notes.is_empty());
+        assert_eq!(again.notes, Vec::new());
 
         for follower in [1, 2] {
             let out = leading.on_message(
