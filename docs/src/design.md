@@ -178,7 +178,7 @@ To see it fail, build commit `712ae86` and run the same commands there.
 | Code must use its traits | Existing `tokio` code does not run unmodified |
 | It has no production clock or network | Running the same loop for real means [implementing the traits](library.md#running-the-same-loop-for-real) yourself |
 | The command line runs only built-in systems | Your own system is run from Rust code, and so is a repro of it |
-| `inspect`, `diff` and `fork` read only `ring` traces | Other systems need the library. See [the tutorial](tutorial.md#look-at-the-failing-step) |
+| `inspect`, `diff` and `fork` read only `ring` traces | For the other systems, `explain` shows the step a repro fails at. Any other step needs [the library](library.md#compare-two-steps) |
 | Only `ring` can be forked as it stands | Another system has to be written to support it |
 | A run can be forked once | A fork of a fork is refused |
 | Two kinds of fault | Partitions and losses. There are no injected crashes, restarts, disk faults or clock skew |

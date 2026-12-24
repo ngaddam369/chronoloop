@@ -39,8 +39,8 @@ A **system** is the code being simulated: some nodes, and the messages between t
 |---|---|---|---|
 | `pingpong` | Two nodes exchange one message and one reply | No | `run`, `replay` |
 | `ring` | Four nodes pass messages around a ring for five rounds | No | `trace`, `inspect`, `diff`, `fork` |
-| `quorum` | A coordinator asks five replicas for acknowledgements, over five rounds | Yes | `sweep`, `check`, `shrink`, `reproduce` |
-| `reconciler` | A control loop keeps two databases replicated across regions | Yes | `hunt`, `corner`, `reproduce` |
+| `quorum` | A coordinator asks five replicas for acknowledgements, over five rounds | Yes | `sweep`, `check`, `shrink`, `reproduce`, `explain` |
+| `reconciler` | A control loop keeps two databases replicated across regions | Yes | `hunt`, `corner`, `reproduce`, `explain` |
 | `replog` | Five replicas keep a log, in the style of Raft, for three clients | Yes | None: library only |
 
 ## Install

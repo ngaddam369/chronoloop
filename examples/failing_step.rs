@@ -1,5 +1,8 @@
 //! Shows the step a repro fails at: the world it left behind, and what changed to get there.
 //!
+//! `chronoloop explain` does this for the built-in systems. This is the same thing through the
+//! library, which works for any system that hands back its trace and its states.
+//!
 //! Run it with `cargo run --example failing_step -- <repro file>`.
 
 use std::error::Error;
@@ -8,7 +11,6 @@ use std::{env, fs};
 use chronoloop::diff::{diff, list};
 use chronoloop::outcome::Outcome;
 use chronoloop::repro::Repro;
-use chronoloop::systems::{System, quorum, reconciler};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let path = env::args()
@@ -17,12 +19,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let repro: Repro = fs::read_to_string(path)?.parse()?;
 
     // ANCHOR: step
-    // A system's own `run` hands back the trace and the states, which `System::run` leaves out.
-    let run = match repro.system() {
-        System::Quorum => quorum::run,
-        System::Reconciler => reconciler::run,
-    };
-    let (trace, store, outcome) = run(repro.seed(), repro.faults())?;
+    let (trace, store, outcome) = repro.system().record(repro.seed(), repro.faults())?;
 
     println!("{outcome}");
     let Outcome::Fail { step, .. } = outcome else {

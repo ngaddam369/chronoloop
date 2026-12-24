@@ -70,7 +70,7 @@ struct Covered {
 }
 
 /// Every command the binary offers, paired with a case here.
-static COVERED: [Covered; 12] = [
+static COVERED: [Covered; 13] = [
     Covered {
         command: "run",
         case: "a_run_of_one_seed_writes_the_same_bytes_every_time",
@@ -110,6 +110,10 @@ static COVERED: [Covered; 12] = [
     Covered {
         command: "reproduce",
         case: "a_repro_the_binary_wrote_puts_a_later_run_through_the_same_failure",
+    },
+    Covered {
+        command: "explain",
+        case: "explaining_a_repro_shows_the_step_it_fails_at_and_what_that_step_changed",
     },
     Covered {
         command: "hunt",
@@ -1108,5 +1112,70 @@ fn a_repro_of_a_system_the_binary_does_not_have_is_refused_by_name() {
     assert_eq!(
         stderr(&reproduced),
         "chronoloop: line 1: no system known here is called \"their own loop\"\n"
+    );
+}
+
+/// What `explain` says of `REPRO`, recorded from an actual run.
+///
+/// Three replicas still stand at round 2 while the other two have reached round 3, and those three
+/// are the ones the repro's faults cut off.
+const EXPLAINED: &str = "\
+seed 20260921: failed at step 14: round 3 lost quorum
+
+step 14 17.000000000s 9158bc48c532a981f5f1294c135ac098865d459c2b865251cc05721330f5a67b round 3 closed with 2 of 5 acknowledgements
+coordinator.acks 2
+coordinator.quorum false
+coordinator.round 3
+replica-0.at 10.125753424s
+replica-0.round 2
+replica-1.at 10.149967327s
+replica-1.round 2
+replica-2.at 10.216803492s
+replica-2.round 2
+replica-3.at 15.185062207s
+replica-3.round 3
+replica-4.at 15.300481161s
+replica-4.round 3
+
+step 13 -> step 14
+~ coordinator.acks 5 -> 2
+~ coordinator.quorum true -> false
+~ coordinator.round 2 -> 3
+";
+
+#[test]
+fn explaining_a_repro_shows_the_step_it_fails_at_and_what_that_step_changed() {
+    // Only the coordinator's repros can be pinned here. The reconciler is read and run by the same
+    // path, but no seed of it fails, so there is no failing step of its own to show.
+    let path = scratch_file("explained.repro", REPRO);
+    let explained = chronoloop(&["explain", arg(&path)]);
+    assert!(explained.status.success(), "{}", stderr(&explained));
+    assert_eq!(stdout(&explained), EXPLAINED);
+}
+
+#[test]
+fn explaining_shows_the_step_the_run_fails_at_and_not_the_one_the_file_names() {
+    // A repro is honoured for its reason, so a file whose step has gone stale is still a repro, and
+    // the step worth looking at is the one this run failed at.
+    let stale = REPRO.replacen("failed at step 14", "failed at step 3", 1);
+    let path = scratch_file("stale-step.repro", &stale);
+    let explained = chronoloop(&["explain", arg(&path)]);
+    assert!(explained.status.success(), "{}", stderr(&explained));
+    assert_eq!(stdout(&explained), EXPLAINED);
+}
+
+#[test]
+fn a_failure_that_does_not_come_back_has_no_step_to_explain() {
+    // The fixed bug's own file: the same complaint `reproduce` makes, since there is nothing to
+    // show and saying why is the more useful half.
+    let path = scratch_file("unexplained.repro", LOST_DATA);
+    let explained = chronoloop(&["explain", arg(&path)]);
+    assert_eq!(explained.status.code(), Some(1));
+    assert_eq!(stdout(&explained), "");
+    assert_eq!(
+        stderr(&explained),
+        "chronoloop: seed 5 does not reproduce what the repro names\n  \
+         expected: failed at step 17: lost data\n  \
+         produced: passed\n"
     );
 }

@@ -7,7 +7,7 @@ chronoloop reads and writes four kinds of file. All of them are plain text with 
 | [Recording](#recording) | `chronoloop history seed <seed>` | `run` | `replay` |
 | [Trace](#trace) | `chronoloop trace seed <seed>` | `trace`, `fork` | `inspect`, `diff`, `fork` |
 | [Fault schedule](#fault-schedule) | `chronoloop faults` | you | `sweep`, `check`, `shrink` |
-| [Repro](#repro) | `chronoloop repro <system> seed <seed>` | `shrink`, `corner` | `reproduce` |
+| [Repro](#repro) | `chronoloop repro <system> seed <seed>` | `shrink`, `corner` | `reproduce`, `explain` |
 
 In the library, these are `Recording`, `Trace`, `FaultSchedule` and `Repro`. Each writes itself with `Display` and reads back with `FromStr`.
 

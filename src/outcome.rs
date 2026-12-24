@@ -15,7 +15,7 @@
 //! the same run produced. That is what makes a verdict worth reading: the state that step left the
 //! run in is the next thing a person looks at, and the comparison with the step before it is the one
 //! after that. [`crate::diff::list`] and [`crate::diff::diff`] show both, for any system whose run
-//! hands back its trace and its store; the command line's `inspect` and `diff` run the ring alone.
+//! hands back its trace and its store, and the command line's `explain` shows both for a repro.
 //! A system therefore has to derive its outcome from the same observations its steps are
 //! derived from, so that the step a failure names is one the trace has.
 //!

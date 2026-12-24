@@ -17,6 +17,7 @@ Commands:
   check      Run the coordinator under a schedule of faults, and say how it went
   shrink     Cut a failing run of the coordinator's faults down to the ones that caused it, and write the repro
   reproduce  Run again what a repro names, and check the failure it expects still comes back
+  explain    Run again what a repro names, and show the step it fails at and what that step changed
   hunt       Run the reconciler over many seeds, each under faults drawn from it, and say which broke
   corner     Cut the faults drawn for one of the reconciler's seeds down to the ones that broke it, and write the repro
   help       Print this message or the help of the given subcommand(s)
@@ -51,7 +52,7 @@ $ echo $?
 
 **Files.** Commands that write a file write it to standard output. Use `>` to save it. A file's name and ending do not matter.
 
-**Systems.** Each command runs one system, except `reproduce`, which runs the one its file names.
+**Systems.** Each command runs one system, except `reproduce` and `explain`, which run the one their file names.
 
 ## Recordings: the `pingpong` system
 
@@ -256,6 +257,47 @@ chronoloop: seed 1 does not reproduce what the repro names
   expected: failed at step 14: round 4 lost quorum
   produced: failed at step 14: round 3 lost quorum
 ```
+
+A repro of a system that chronoloop does not come with is refused:
+
+```console
+$ sed 's/quorum seed/my-system seed/' bug.repro > theirs.repro
+$ chronoloop reproduce theirs.repro
+chronoloop: line 1: no system known here is called "my-system"
+```
+
+### `explain`
+
+`chronoloop explain <PATH>`
+
+Runs what a repro names and shows the step it fails at: the state after it, and what changed from the step before. It reads the same files as `reproduce`.
+
+```console
+$ chronoloop explain bug.repro
+seed 1: failed at step 14: round 3 lost quorum
+
+step 14 17.000000000s c365e5a817dc1cf0ae000e169ab1017c4f2ff3a4575fbcc95add2707fe319a99 round 3 closed with 2 of 5 acknowledgements
+coordinator.acks 2
+coordinator.quorum false
+coordinator.round 3
+replica-0.at 15.169994007s
+replica-0.round 3
+replica-1.at 10.265036746s
+replica-1.round 2
+replica-2.at 10.272208342s
+replica-2.round 2
+replica-3.at 10.158862598s
+replica-3.round 2
+replica-4.at 15.176192989s
+replica-4.round 3
+
+step 13 -> step 14
+~ coordinator.acks 5 -> 2
+~ coordinator.quorum true -> false
+~ coordinator.round 2 -> 3
+```
+
+The step shown is the one this run failed at, which may not be the one the file names. If the run fails at its first step, there is no earlier step, and the last part is left out. If the failure does not come back, `explain` says so in the same words as `reproduce`, and exits with code 1.
 
 ## Drawn faults: the `reconciler` system
 

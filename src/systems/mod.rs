@@ -12,7 +12,9 @@ use crate::fault::FaultSchedule;
 use crate::history::MultilineMessageError;
 use crate::invariant::CheckError;
 use crate::outcome::{Outcome, ReasonError};
+use crate::store::StateStore;
 use crate::systems::reconciler::PlacementError;
+use crate::trace::Trace;
 use crate::world::NameError;
 
 pub mod pingpong;
@@ -57,11 +59,28 @@ impl System {
     ///
     /// Returns [`RunError`] if the run could not finish.
     pub fn run(self, seed: u64, faults: &FaultSchedule) -> Result<Outcome, RunError> {
-        let (_, _, outcome) = match self {
-            Self::Quorum => quorum::run(seed, faults)?,
-            Self::Reconciler => reconciler::run(seed, faults)?,
-        };
+        let (_, _, outcome) = self.record(seed, faults)?;
         Ok(outcome)
+    }
+
+    /// Runs this system's seed `seed` under `faults`, and hands back what it left behind as well as
+    /// how it went.
+    ///
+    /// The step a failure names is a step of the trace, and the state that step names is in the
+    /// store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RunError`] if the run could not finish.
+    pub fn record(
+        self,
+        seed: u64,
+        faults: &FaultSchedule,
+    ) -> Result<(Trace, StateStore, Outcome), RunError> {
+        match self {
+            Self::Quorum => quorum::run(seed, faults),
+            Self::Reconciler => reconciler::run(seed, faults),
+        }
     }
 }
 
@@ -182,6 +201,7 @@ impl From<PlacementError> for RunError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diff::list;
 
     #[test]
     fn a_system_reads_back_as_the_name_it_writes() {
@@ -194,6 +214,36 @@ mod tests {
     fn a_name_no_system_writes_is_refused() {
         for text in ["", "pingpong", "ring", "Quorum", "quorum ", "coordinator"] {
             assert_eq!(text.parse::<System>(), Err(UnknownSystem), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_recorded_run_is_the_run_its_verdict_is_of() {
+        // The three things a run leaves have to be of one run of one system: the step the verdict
+        // names is in the trace, and the state that step names is in the store. The resources in
+        // that state are what says which system it was, which neither the trace nor the verdict does.
+        let cut_off: FaultSchedule = "chronoloop faults\n\
+             partition on node 0 -> node 1 from 0.000000000s until forever\n\
+             partition on node 0 -> node 2 from 0.000000000s until forever\n\
+             partition on node 0 -> node 3 from 0.000000000s until forever\n"
+            .parse()
+            .unwrap_or_else(|e| panic!("a test schedule is a schedule: {e}"));
+        for (system, resource) in [
+            (System::Quorum, "coordinator.quorum"),
+            (System::Reconciler, "users.east"),
+        ] {
+            let (trace, store, outcome) = system
+                .record(7, &cut_off)
+                .unwrap_or_else(|e| panic!("{system} finishes: {e}"));
+            let Outcome::Fail { step, .. } = outcome else {
+                panic!("{system} cannot do its work cut off from everybody");
+            };
+            let state = trace
+                .at(step)
+                .and_then(|step| store.get(step.state()))
+                .unwrap_or_else(|| panic!("{system} kept the state it failed in"));
+            let shown = list(&state).to_string();
+            assert!(shown.contains(resource), "{system}: {shown}");
         }
     }
 

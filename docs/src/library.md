@@ -116,7 +116,13 @@ The `Looking` version holds up under the same faults. It loses the same message,
 
 ## Compare two steps
 
-`diff::list` shows the state behind a step, and `diff::diff` shows what changed between two. Both work with any trace and its store. The [tutorial](tutorial.md#look-at-the-failing-step) shows them in use.
+`diff::list` shows the state behind a step, and `diff::diff` shows what changed between two. Both work with any trace and its store. Here they show the step a repro fails at, which is what `chronoloop explain` does for the built-in systems:
+
+```rust
+{{#include ../../examples/failing_step.rs:step}}
+```
+
+`System::record` runs a built-in system. For your own, use your function that returns the trace and the store. The complete program is [`examples/failing_step.rs`](https://github.com/ngaddam369/chronoloop/blob/master/examples/failing_step.rs).
 
 ## Save a failure
 

@@ -76,7 +76,7 @@ $ chronoloop reproduce bug.repro
 seed 1: failed at step 14: round 3 lost quorum, as the repro expects
 ```
 
-The [tutorial](https://ngaddam369.github.io/chronoloop/tutorial.html) explains each step.
+`chronoloop explain bug.repro` shows the step it fails at, the state at that point, and what changed. The [tutorial](https://ngaddam369.github.io/chronoloop/tutorial.html) goes through all of it.
 
 ## Commands
 
@@ -92,6 +92,7 @@ The [tutorial](https://ngaddam369.github.io/chronoloop/tutorial.html) explains e
 | `check` | Runs one seed under a fault schedule and says how it went | `quorum` |
 | `shrink` | Cuts a failing schedule down to the faults that matter and writes a repro | `quorum` |
 | `reproduce` | Runs a repro and checks that its failure comes back | `quorum`, `reconciler` |
+| `explain` | Shows the step a repro fails at, and what that step changed | `quorum`, `reconciler` |
 | `hunt` | Runs many seeds, each under faults drawn from the seed itself | `reconciler` |
 | `corner` | Cuts one seed's drawn faults down and writes a repro | `reconciler` |
 

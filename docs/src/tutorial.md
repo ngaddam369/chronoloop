@@ -1,6 +1,6 @@
 # Tutorial: from a failing seed to a repro
 
-This page takes one failure from "some seeds break" to a six-line file that reproduces it. Four commands do the work: `sweep`, `check`, `shrink` and `reproduce`.
+This page takes one failure from "some seeds break" to a six-line file that reproduces it. Four commands do the work: `sweep`, `check`, `shrink` and `reproduce`. A fifth, `explain`, shows what the run looked like when it failed.
 
 It uses `quorum`, one of the systems that come with chronoloop.
 
@@ -133,15 +133,13 @@ seed 0: held up under 3 faults
 
 ## Look at the failing step
 
-The next question is what the run looked like at step 14. The `inspect` command cannot show it, because it works only with traces of `ring`. The library can, and the repository has an example that does. It needs a [clone of the repository](introduction.md#install):
+The next question is what the run looked like at step 14. `explain` runs the repro again and shows the step it fails at:
 
 ```console
-$ cargo run -q --example failing_step -- bug.repro
-failed at step 14: round 3 lost quorum
+$ chronoloop explain bug.repro
+seed 1: failed at step 14: round 3 lost quorum
 
-step 14: 17.000000000s round 3 closed with 2 of 5 acknowledgements
-
-the world after it:
+step 14 17.000000000s c365e5a817dc1cf0ae000e169ab1017c4f2ff3a4575fbcc95add2707fe319a99 round 3 closed with 2 of 5 acknowledgements
 coordinator.acks 2
 coordinator.quorum false
 coordinator.round 3
@@ -156,19 +154,19 @@ replica-3.round 2
 replica-4.at 15.176192989s
 replica-4.round 3
 
-what the step changed:
+step 13 -> step 14
 ~ coordinator.acks 5 -> 2
 ~ coordinator.quorum true -> false
 ~ coordinator.round 2 -> 3
 ```
 
+It has three parts:
+
+- **The verdict**, as `check` gives it.
+- **The failing step**, and the state of the whole system after it. The long number is the hash of that state.
+- **What the step changed**, compared with the step before.
+
 `replica-1`, `replica-2` and `replica-3` still show round 2, so they are the ones that went missing. They are nodes 2, 3 and 4, the nodes named in the repro.
-
-The example is short. This is the part that finds the step and compares it with the one before:
-
-```rust
-{{#include ../../examples/failing_step.rs:step}}
-```
 
 ## After a fix
 

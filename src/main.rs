@@ -7,14 +7,15 @@
 //! `trace --seed <n>` writes one, and `inspect`, `diff` and `fork` read one back. A repro is a run
 //! that **broke**: `sweep` asks a whole range of seeds whether any of them break under a schedule
 //! of faults, `check` asks one of them, `shrink` cuts a failing schedule down to the faults the
-//! failure could not do without and writes what is left, and `reproduce <path>` reads one back and
-//! holds a later run to it. Those four are one pipeline read left to right — a sweep finds a seed, a
-//! reduction makes its schedule readable, and a repro is what outlives the process that found it.
+//! failure could not do without and writes what is left, `reproduce <path>` reads one back and
+//! holds a later run to it, and `explain <path>` shows the step that run fails at. Those five are
+//! one pipeline read left to right — a sweep finds a seed, a reduction makes its schedule readable,
+//! a repro is what outlives the process that found it, and its failing step is where to look.
 //!
 //! The reconciler has the same pipeline with the schedule taken out of the asker's hands: `hunt`
 //! runs a range of seeds each under trouble drawn from the seed itself, and `corner --seed <n>`
 //! cuts the trouble drawn for one of them down to what broke it. A repro names the system it is of,
-//! so `reproduce` reads either kind and runs the one the file names.
+//! so `reproduce` and `explain` read either kind and run the one the file names.
 //!
 //! In all three families the recorded side and the re-run side are separate processes reading a
 //! file. A check whose two sides both came from one run would only be comparing a pure function
@@ -26,7 +27,8 @@
 //! and it fails — which is what `replay` already does with a divergence, and what lets a script tell
 //! the two apart without reading either. Which of them a failing run is depends on what was asked:
 //! `check` asks whether the run held up, so a failure is bad news, while `reproduce` asks whether
-//! the failure came back, so a failure is the thing it wanted. `sweep` is `check` asked of many
+//! the failure came back, so a failure is the thing it wanted. `explain` wants it too, having nothing
+//! to show without it. `sweep` is `check` asked of many
 //! seeds and answers the same question, so a seed that broke is bad news there too — which is also
 //! what lets a sweep over a system that has been fixed be read as going green.
 //!
@@ -40,9 +42,10 @@
 //! whether the failure came back, and a repro is no more a recording than a trace is.
 //!
 //! The reconciler's commands are new verbs rather than a flag on the coordinator's for the same
-//! reason: one system per command. `reproduce` is the one exception, and not by a flag — the file
-//! names its system, the way a trace's header names what produces it, and what is printed is the
-//! same shape for either.
+//! reason: one system per command. `reproduce` and `explain` are the exceptions, and not by a flag —
+//! the file names its system, the way a trace's header names what produces it, and what each prints
+//! is the same shape for either. That is also why a failing step is `explain`'s to show rather than
+//! `inspect`'s: `inspect` reads a trace, and a trace does not name a system or its faults.
 //!
 //! # A trace is read by running again what it names
 //!
@@ -212,6 +215,11 @@ enum Command {
     },
     /// Run again what a repro names, and check the failure it expects still comes back.
     Reproduce {
+        /// A repro written earlier by `shrink` or by `corner`.
+        path: PathBuf,
+    },
+    /// Run again what a repro names, and show the step it fails at and what that step changed.
+    Explain {
         /// A repro written earlier by `shrink` or by `corner`.
         path: PathBuf,
     },
@@ -692,31 +700,78 @@ fn cornered(seed: u64) -> Result<String, CliError> {
     reduced(System::Reconciler, seed, &reconciler::drawn_faults(seed))
 }
 
-/// Runs again what the repro `text` names, and checks the failure it expects still comes back.
-///
-/// The run is held to the file by [`Outcome::reproduces`], which compares the reasons and not the
-/// steps: a step moves whenever anything upstream of it moves, and what identifies a failure is
-/// what broke rather than where it surfaced.
-fn reproduced(text: &str) -> Result<String, CliError> {
-    let repro: Repro = text.parse()?;
-    let seed = repro.seed();
-    // The file names its system, and that is the system run: a repro of one system run against
-    // another would fail to reproduce and read as the bug having gone away.
-    let produced = repro.system().run(seed, repro.faults())?;
-    if !produced.reproduces(repro.expected()) {
-        return Err(CliError::NotReproduced {
-            seed,
-            expected: repro.expected().clone(),
-            produced,
-        });
+/// A failure a repro expects, come back.
+struct Returned {
+    /// The seed it came back under.
+    seed: u64,
+    /// The failure as this run had it, whose step may not be the one the repro names.
+    produced: Outcome,
+    /// The step this run failed at.
+    step: usize,
+    /// The run itself.
+    run: Loaded,
+}
+
+impl Returned {
+    /// Runs again what the repro `text` names, and checks the failure it expects still comes back.
+    ///
+    /// The run is held to the file by [`Outcome::reproduces`], which compares the reasons and not
+    /// the steps: a step moves whenever anything upstream of it moves, and what identifies a
+    /// failure is what broke rather than where it surfaced.
+    fn parse(text: &str) -> Result<Self, CliError> {
+        let repro: Repro = text.parse()?;
+        let seed = repro.seed();
+        // The file names its system, and that is the system run: a repro of one system run against
+        // another would fail to reproduce and read as the bug having gone away.
+        let (trace, store, produced) = repro.system().record(seed, repro.faults())?;
+        match produced {
+            Outcome::Fail { step, .. } if produced.reproduces(repro.expected()) => Ok(Self {
+                seed,
+                produced,
+                step,
+                run: Loaded { trace, store },
+            }),
+            _ => Err(CliError::NotReproduced {
+                seed,
+                expected: repro.expected().clone(),
+                produced,
+            }),
+        }
     }
+}
+
+/// Runs again what the repro `text` names, and says that the failure it expects came back.
+fn reproduced(text: &str) -> Result<String, CliError> {
+    let Returned { seed, produced, .. } = Returned::parse(text)?;
     Ok(format!("seed {seed}: {produced}, as the repro expects\n"))
 }
 
-/// A recorded trace, and the states of a run that still produces it.
+/// Runs again what the repro `text` names, and shows the step it fails at: the world that step left
+/// the run in, and what it changed from the step before.
+///
+/// The step is the one this run failed at rather than the one the file names, since a repro is
+/// honoured for its reason and its step may have moved. A run that failed at its first step has
+/// nothing before it to compare with, so that part is left out.
+fn explained(text: &str) -> Result<String, CliError> {
+    let Returned {
+        seed,
+        produced,
+        step,
+        run,
+    } = Returned::parse(text)?;
+    let mut report = format!("seed {seed}: {produced}\n\n{}", run.show(step)?);
+    if let Some(before) = step.checked_sub(1) {
+        report.push('\n');
+        report.push_str(&run.compare(before, step)?);
+    }
+    Ok(report)
+}
+
+/// A trace, and the states of the run that produces it.
 ///
 /// The three commands that read a trace all ask this the same three questions, and all of them
-/// need the run behind the file to have been checked first, which is what building one does.
+/// need the run behind the file to have been checked first, which is what [`Loaded::parse`] does.
+/// One made from a run just taken, as [`Returned`] makes it, has no file to be checked against.
 struct Loaded {
     trace: Trace,
     store: StateStore,
@@ -821,6 +876,7 @@ fn execute(command: &Command) -> Result<String, CliError> {
         Command::Check { seed, faults } => checked(*seed, &schedule(faults)?),
         Command::Shrink { seed, faults } => reduced(System::Quorum, *seed, &schedule(faults)?),
         Command::Reproduce { path } => reproduced(&read(path)?),
+        Command::Explain { path } => explained(&read(path)?),
         Command::Hunt { seeds, jobs } => hunted(*seeds, *jobs),
         Command::Corner { seed } => cornered(*seed),
     }
@@ -1062,6 +1118,11 @@ mod tests {
                 name: "a repro put back through its run",
                 argv: &["chronoloop", "reproduce", "bug.repro"],
                 want: "Reproduce { path: \"bug.repro\" }",
+            },
+            Accepted {
+                name: "the step a repro fails at",
+                argv: &["chronoloop", "explain", "bug.repro"],
+                want: "Explain { path: \"bug.repro\" }",
             },
             Accepted {
                 name: "a hunt over a range of seeds on several workers",
@@ -1345,6 +1406,10 @@ mod tests {
             Refused {
                 name: "a repro that is not named",
                 argv: &["chronoloop", "reproduce"],
+            },
+            Refused {
+                name: "an explanation of nothing in particular",
+                argv: &["chronoloop", "explain"],
             },
             Refused {
                 name: "a hunt with no range to hunt over",
@@ -1934,6 +1999,34 @@ mod tests {
             refused.to_string(),
             "seed 1 held up under the faults it was given, so there is nothing to reduce"
         );
+    }
+
+    /// The coordinator cut off from every replica, which it finds out at its first step.
+    const CUT_OFF: &str = "chronoloop repro quorum seed 1\n\
+                           failed at step 0: round 1 lost quorum\n\
+                           chronoloop faults\n\
+                           partition on node 0 -> node 1 from 0.000000000s until forever\n\
+                           partition on node 0 -> node 2 from 0.000000000s until forever\n\
+                           partition on node 0 -> node 3 from 0.000000000s until forever\n\
+                           partition on node 0 -> node 4 from 0.000000000s until forever\n\
+                           partition on node 0 -> node 5 from 0.000000000s until forever\n";
+
+    #[test]
+    fn a_failure_at_the_first_step_is_shown_with_nothing_before_it() {
+        // There is no step before the first, so there is nothing to compare it with: the step and
+        // the world after it are the whole answer rather than an error about a step never reached.
+        let explained = explained(CUT_OFF).unwrap_or_else(|e| panic!("{e}"));
+        let mut parts = explained.split("\n\n");
+        assert_eq!(
+            parts.next(),
+            Some("seed 1: failed at step 0: round 1 lost quorum")
+        );
+        let shown = parts
+            .next()
+            .unwrap_or_else(|| panic!("the step is shown: {explained}"));
+        assert!(shown.starts_with("step 0 "), "{shown}");
+        assert!(shown.contains("coordinator.acks 0"), "{shown}");
+        assert_eq!(parts.next(), None, "and no comparison: {explained}");
     }
 
     #[test]

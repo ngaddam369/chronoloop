@@ -177,4 +177,4 @@ chronoloop: the trace forked at 3.889674378s to seed 99 already, and a run carri
 
 ## With your own system
 
-These commands work only with `ring`. In the library, `diff::list` and `diff::diff` work with the trace and states of any system. Forking takes some support from the system itself, which `ring::forked` shows how to write. See [Using your own system](library.md).
+These commands work only with `ring`. For a failure of `quorum` or `reconciler`, [`explain`](commands.md#explain) shows the failing step in the same form. In the library, `diff::list` and `diff::diff` work with the trace and states of any system. Forking takes some support from the system itself, which `ring::forked` shows how to write. See [Using your own system](library.md).
