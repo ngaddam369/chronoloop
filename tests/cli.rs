@@ -1093,3 +1093,20 @@ fn a_repro_saved_with_carriage_returns_is_the_same_repro() {
          produced: passed\n"
     );
 }
+
+#[test]
+fn a_repro_of_a_system_the_binary_does_not_have_is_refused_by_name() {
+    // A repro can be of a system written outside this crate, and only the program it belongs to can
+    // run it. The file is well formed, so the complaint is about whose it is and not about its form.
+    let path = scratch_file(
+        "somebody-elses.repro",
+        &REPRO.replacen("quorum", "their own loop", 1),
+    );
+    let reproduced = chronoloop(&["reproduce", arg(&path)]);
+    assert_eq!(reproduced.status.code(), Some(1));
+    assert_eq!(stdout(&reproduced), "");
+    assert_eq!(
+        stderr(&reproduced),
+        "chronoloop: line 1: no system known here is called \"their own loop\"\n"
+    );
+}

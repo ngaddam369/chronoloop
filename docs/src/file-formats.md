@@ -118,7 +118,7 @@ failed at step <number>: <reason>
 <a fault schedule, including its own first line>
 ```
 
-- The system is `quorum` or `reconciler`.
+- The system is `quorum` or `reconciler` in the files that chronoloop's commands write and read. A repro written by your own program has [a name you choose](library.md#save-a-failure), which cannot be empty or contain a line break.
 - The second line is the failure to expect. A repro cannot name a run that passed.
 - Everything from the third line on is a complete fault schedule. `tail -n +3 bug.repro` gives a file that `--faults` accepts.
 - Line numbers in errors count from the top of the repro.

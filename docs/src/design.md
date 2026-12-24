@@ -177,8 +177,7 @@ To see it fail, build commit `712ae86` and run the same commands there.
 | It samples | A clean sweep covers the seeds it ran and nothing more. Proving that a design has no such bug is the job of model checkers such as [TLA+](https://lamport.azurewebsites.net/tla/tla.html) and [stateright](https://github.com/stateright/stateright) |
 | Code must use its traits | Existing `tokio` code does not run unmodified |
 | It has no production clock or network | Running the same loop for real means [implementing the traits](library.md#running-the-same-loop-for-real) yourself |
-| The command line runs only built-in systems | Your own system is run from Rust code |
-| Repros name only built-in systems | `quorum` and `reconciler` |
+| The command line runs only built-in systems | Your own system is run from Rust code, and so is a repro of it |
 | `inspect`, `diff` and `fork` read only `ring` traces | Other systems need the library. See [the tutorial](tutorial.md#look-at-the-failing-step) |
 | Only `ring` can be forked as it stands | Another system has to be written to support it |
 | A run can be forked once | A fork of a fork is refused |

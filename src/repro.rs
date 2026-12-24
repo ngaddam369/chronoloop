@@ -15,6 +15,13 @@
 //! the reader happened to think of — and a repro of one system run against another fails to
 //! reproduce, which reads as the bug having gone away rather than as the wrong code having run.
 //!
+//! # Whose system it is
+//!
+//! A [`Repro`] is of one of chronoloop's own systems unless told otherwise. `Repro<S>` is of a
+//! system named by `S`, which is any type that writes its name with [`Display`](fmt::Display) and
+//! reads it back with [`FromStr`]. An enum of your own systems makes reading a file of anybody
+//! else's an error; [`Name`](crate::world::Name) takes any name, and leaves comparing it to you.
+//!
 //! # It composes the forms that already exist
 //!
 //! ```text
@@ -24,10 +31,11 @@
 //! partition on node 0 -> node 1 from 15.000000000s until 15.000000001s
 //! ```
 //!
-//! The first line names the [`System`] and the seed. The second line is an [`Outcome`] in its own written form. Everything from the third line on is a
-//! [`FaultSchedule`] in its own written form, **header included** — and it is read back by handing
-//! that text to the schedule's own reader in one piece. There is therefore no second implementation
-//! of the fault reader here, and the tail of a repro file is a schedule file.
+//! The first line names the system and the seed. The second line is an [`Outcome`] in its own
+//! written form. Everything from the third line on is a [`FaultSchedule`] in its own written form,
+//! **header included** — and it is read back by handing that text to the schedule's own reader in
+//! one piece. There is therefore no second implementation of the fault reader here, and the tail of
+//! a repro file is a schedule file.
 //!
 //! The faults are the one part with no bound on its length, so they come last and the file reads
 //! from the top down — the discipline [`crate::world`]'s encoding and [`crate::trace`]'s step line
@@ -84,11 +92,16 @@ fn line(text: &str) -> Option<(&str, &str)> {
 }
 
 /// Returned when a repro could not be made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReproError {
     /// The run held up, so there is no failure to reproduce.
     HeldUp,
+    /// The system writes a name that a repro's header could not be read back with.
+    BadSystemName {
+        /// The name it writes, which is empty or holds a line ending.
+        name: String,
+    },
 }
 
 impl fmt::Display for ReproError {
@@ -97,6 +110,10 @@ impl fmt::Display for ReproError {
             Self::HeldUp => write!(
                 f,
                 "a repro names the failure to expect, and this run held up"
+            ),
+            Self::BadSystemName { name } => write!(
+                f,
+                "a repro names its system on one line, which {name:?} cannot be"
             ),
         }
     }
@@ -110,6 +127,14 @@ fn reproducible(expected: &Outcome) -> Result<(), ReproError> {
         Outcome::Pass => Err(ReproError::HeldUp),
         Outcome::Fail { .. } => Ok(()),
     }
+}
+
+/// Whether `name` could stand in a repro's header, which is one line with something in it.
+///
+/// Asked where a repro is made and where one is read, so a header holding a name no repro is ever
+/// written with is not a header.
+fn names_a_system(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['\n', '\r'])
 }
 
 /// A failing run, small enough to keep in a file.
@@ -142,28 +167,34 @@ fn reproducible(expected: &Outcome) -> Result<(), ReproError> {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Repro {
-    system: System,
+pub struct Repro<S = System> {
+    system: S,
     seed: u64,
     faults: FaultSchedule,
     expected: Outcome,
 }
 
-impl Repro {
+impl<S: fmt::Display> Repro<S> {
     /// Creates a repro of `system`'s run of `seed` under `faults`, expecting `expected`.
     ///
     /// # Errors
     ///
-    /// Returns [`ReproError`] if `expected` is a run that held up: a repro exists to be reproduced,
-    /// and [`Outcome::reproduces`] answers `false` for a pass on either side, so such a repro is one
-    /// no later run could ever be said to honour.
+    /// Returns [`ReproError::HeldUp`] if `expected` is a run that held up: a repro exists to be
+    /// reproduced, and [`Outcome::reproduces`] answers `false` for a pass on either side, so such a
+    /// repro is one no later run could ever be said to honour. Returns
+    /// [`ReproError::BadSystemName`] if the name `system` writes is empty or holds a line ending,
+    /// since the header it goes in is one line.
     pub fn new(
-        system: System,
+        system: S,
         seed: u64,
         faults: FaultSchedule,
         expected: Outcome,
     ) -> Result<Self, ReproError> {
         reproducible(&expected)?;
+        let name = system.to_string();
+        if !names_a_system(&name) {
+            return Err(ReproError::BadSystemName { name });
+        }
         Ok(Self {
             system,
             seed,
@@ -171,10 +202,12 @@ impl Repro {
             expected,
         })
     }
+}
 
+impl<S> Repro<S> {
     /// Returns the system the run is of, which is what a later run has to run again.
-    pub fn system(&self) -> System {
-        self.system
+    pub fn system(&self) -> &S {
+        &self.system
     }
 
     /// Returns the seed the run is of.
@@ -195,7 +228,7 @@ impl Repro {
     }
 }
 
-impl fmt::Display for Repro {
+impl<S: fmt::Display> fmt::Display for Repro<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "{HEADER}{}{SEED}{}", self.system, self.seed)?;
         writeln!(f, "{}", self.expected)?;
@@ -205,19 +238,24 @@ impl fmt::Display for Repro {
 }
 
 /// Returned when a repro could not be read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ParseReproError {
     /// The text is empty, so it carries no header.
     MissingHeader,
     /// The first line is not a repro's header.
     BadHeader,
+    /// The first line names a system that whoever is reading does not have.
+    UnknownSystem {
+        /// The name it gives.
+        name: String,
+    },
     /// The second line is not a failure to expect.
     BadFailure {
         /// What was wrong with it.
         source: ParseOutcomeError,
     },
-    /// The second line names a run the repro cannot be made of.
+    /// The first two lines read, and no repro can be made of what they say.
     Refused {
         /// Why it was turned away.
         source: ReproError,
@@ -243,8 +281,18 @@ impl fmt::Display for ParseReproError {
                     "expected a first line reading \"{HEADER}<system>{SEED}<seed>\""
                 )
             }
+            Self::UnknownSystem { name } => {
+                write!(f, "line 1: no system known here is called {name:?}")
+            }
             Self::BadFailure { source } => write!(f, "line 2: {source}"),
-            Self::Refused { source } => write!(f, "line 2: {source}"),
+            // Each is told at the line that says what it is about.
+            Self::Refused { source } => {
+                let line = match source {
+                    ReproError::BadSystemName { .. } => 1,
+                    ReproError::HeldUp => 2,
+                };
+                write!(f, "line {line}: {source}")
+            }
             Self::BadSchedule => {
                 write!(f, "expected a third line reading \"{}\"", fault::HEADER)
             }
@@ -256,7 +304,10 @@ impl fmt::Display for ParseReproError {
 impl std::error::Error for ParseReproError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::MissingHeader | Self::BadHeader | Self::BadSchedule => None,
+            Self::MissingHeader
+            | Self::BadHeader
+            | Self::UnknownSystem { .. }
+            | Self::BadSchedule => None,
             Self::BadFailure { source } => Some(source),
             Self::Refused { source } => Some(source),
             Self::BadFault { source, .. } => Some(source),
@@ -279,16 +330,25 @@ fn nested(error: ParseScheduleError) -> ParseReproError {
     }
 }
 
-impl FromStr for Repro {
+impl<S: fmt::Display + FromStr> FromStr for Repro<S> {
     type Err = ParseReproError;
 
+    /// Reads a repro of a system `S` can name.
+    ///
+    /// What `S` made of a name it does not know is not kept: the name itself is, which is what a
+    /// person holding the file has to go on.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let (header, rest) = line(text).ok_or(ParseReproError::MissingHeader)?;
-        let (system, seed) = header
+        // Split at the last of them: a system's name may hold the same words, and a seed cannot.
+        let (name, seed) = header
             .strip_prefix(HEADER)
-            .and_then(|named| named.split_once(SEED))
-            .and_then(|(system, seed)| Some((system.parse().ok()?, digits(seed)?)))
+            .and_then(|named| named.rsplit_once(SEED))
+            .and_then(|(name, seed)| Some((name, digits(seed)?)))
+            .filter(|(name, _)| names_a_system(name))
             .ok_or(ParseReproError::BadHeader)?;
+        let system = name.parse().map_err(|_| ParseReproError::UnknownSystem {
+            name: name.to_owned(),
+        })?;
         let (failure, faults) = line(rest).ok_or(ParseReproError::BadFailure {
             source: ParseOutcomeError::Malformed,
         })?;
@@ -311,6 +371,7 @@ mod tests {
 
     use crate::outcome::{ParseOutcomeError, Reason};
     use crate::systems::System;
+    use crate::world::Name;
 
     /// The repro the recorded cases are written around.
     const REPRO: &str = "chronoloop repro quorum seed 20260921\n\
@@ -417,10 +478,57 @@ mod tests {
         );
         assert_eq!(written.parse(), Ok(reconciled));
         assert_ne!(
-            written.parse::<Repro>().map(|read| read.system()).ok(),
-            Some(recorded().system()),
+            written.parse::<Repro>().map(|read| *read.system()).ok(),
+            Some(System::Quorum),
             "and not as the coordinator's"
         );
+    }
+
+    #[test]
+    fn a_repro_names_any_system_that_can_write_and_read_its_name() {
+        // `Name` stands in for a system of the caller's own. Each comes back whole, including one
+        // that holds the very words the header puts between a name and a seed: the last of them is
+        // the header's, since a seed is digits and cannot hold any.
+        for name in ["web", "the web tier", "seed", "a seed 5", "a seed 5 seed 6"] {
+            let system = Name::new(name).unwrap_or_else(|e| panic!("{name:?} is a name: {e}"));
+            let written = Repro::new(system, 7, FaultSchedule::default(), failed("gone", 3))
+                .unwrap_or_else(|e| panic!("{name:?} is a system's name: {e}"));
+
+            assert_eq!(
+                written.to_string(),
+                format!(
+                    "chronoloop repro {name} seed 7\n\
+                     failed at step 3: gone\n\
+                     chronoloop faults\n"
+                )
+            );
+            let read: Repro<Name> = written
+                .to_string()
+                .parse()
+                .unwrap_or_else(|e| panic!("{name:?} reads back: {e}"));
+            assert_eq!(read, written, "{name:?}");
+            assert_eq!((read.system().as_str(), read.seed()), (name, 7));
+        }
+    }
+
+    #[test]
+    fn a_system_whose_name_would_not_read_back_is_refused() {
+        // Settled where a repro is made. A name of no words, or of two lines, writes a file whose
+        // header is not one, and nobody would find out until the day they needed it.
+        for name in ["", "two\nlines", "two\r\nlines", "ends in one\r"] {
+            assert_eq!(
+                Repro::new(
+                    name.to_owned(),
+                    7,
+                    FaultSchedule::default(),
+                    failed("gone", 3)
+                ),
+                Err(ReproError::BadSystemName {
+                    name: name.to_owned()
+                }),
+                "{name:?}"
+            );
+        }
     }
 
     #[test]
@@ -462,7 +570,7 @@ mod tests {
     #[test]
     fn a_repro_carries_what_a_run_needs() {
         let held = recorded();
-        assert_eq!(held.system(), System::Quorum);
+        assert_eq!(held.system(), &System::Quorum);
         assert_eq!(held.seed(), 20_260_921);
         assert_eq!(held.faults().len(), 2);
         assert_eq!(held.expected(), &failed("round 3 lost quorum", 14));
@@ -494,13 +602,8 @@ mod tests {
                 want: ParseReproError::BadHeader,
             },
             Case {
-                name: "a system the crate runs, but not under faults",
-                text: "chronoloop repro pingpong seed 7\nfailed at step 0: gone\nchronoloop faults\n",
-                want: ParseReproError::BadHeader,
-            },
-            Case {
-                name: "a system named in another case than the one it is written in",
-                text: "chronoloop repro Quorum seed 7\nfailed at step 0: gone\nchronoloop faults\n",
+                name: "a header naming no system",
+                text: "chronoloop repro  seed 7\nfailed at step 0: gone\nchronoloop faults\n",
                 want: ParseReproError::BadHeader,
             },
             Case {
@@ -573,6 +676,44 @@ mod tests {
     }
 
     #[test]
+    fn a_system_the_reader_does_not_have_is_refused_by_its_whole_name() {
+        // A header that reads, naming a system that does not. The name comes back whole, since it
+        // is what a person holding the file has to go and look for.
+        struct Case {
+            name: &'static str,
+            system: &'static str,
+        }
+        let cases = [
+            Case {
+                name: "a system the crate runs, but not under faults",
+                system: "pingpong",
+            },
+            Case {
+                name: "a system named in another case than the one it is written in",
+                system: "Quorum",
+            },
+            Case {
+                name: "a system of somebody else's, holding the word the seed follows",
+                system: "my seed store",
+            },
+        ];
+        for case in cases {
+            let text = format!(
+                "chronoloop repro {} seed 7\nfailed at step 0: gone\nchronoloop faults\n",
+                case.system
+            );
+            assert_eq!(
+                text.parse::<Repro>(),
+                Err(ParseReproError::UnknownSystem {
+                    name: case.system.to_owned()
+                }),
+                "{}",
+                case.name
+            );
+        }
+    }
+
+    #[test]
     fn a_repro_that_could_not_be_read_says_where_to_look() {
         assert_eq!(
             ReproError::HeldUp.to_string(),
@@ -585,6 +726,24 @@ mod tests {
         assert_eq!(
             ParseReproError::BadHeader.to_string(),
             "expected a first line reading \"chronoloop repro <system> seed <seed>\""
+        );
+        assert_eq!(
+            ParseReproError::UnknownSystem {
+                name: "web".to_owned()
+            }
+            .to_string(),
+            "line 1: no system known here is called \"web\""
+        );
+        let two_lines = ReproError::BadSystemName {
+            name: "two\nlines".to_owned(),
+        };
+        assert_eq!(
+            two_lines.to_string(),
+            "a repro names its system on one line, which \"two\\nlines\" cannot be"
+        );
+        assert_eq!(
+            ParseReproError::Refused { source: two_lines }.to_string(),
+            "line 1: a repro names its system on one line, which \"two\\nlines\" cannot be"
         );
         assert_eq!(
             ParseReproError::BadFailure {

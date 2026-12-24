@@ -21,12 +21,25 @@
 //! what is being run is what a file holds rather than something already in hand. The reduced schedule and the
 //! failure in it are the ones `tests/shrink.rs` recorded from the same run, so the two files' literals
 //! have to agree.
+//!
+//! The last cases are about a system that is not one of chronoloop's: two nodes written in this
+//! file, whose failure is shrunk, written down, read back and run again.
 
+use core::cell::Cell;
+use core::fmt;
+use core::str::FromStr;
+use core::time::Duration;
+use std::rc::Rc;
+
+use chronoloop::clock::{Clock, VirtualTime};
+use chronoloop::executor::Executor;
 use chronoloop::fault::FaultSchedule;
-use chronoloop::outcome::Outcome;
-use chronoloop::repro::Repro;
+use chronoloop::net::{Network, VirtualNetwork};
+use chronoloop::outcome::{Outcome, Reason};
+use chronoloop::repro::{ParseReproError, Repro};
+use chronoloop::rng::SeededRng;
 use chronoloop::shrink::shrink;
-use chronoloop::systems::{System, quorum};
+use chronoloop::systems::{RunError, System, quorum};
 use chronoloop::trace::Trace;
 
 /// The seed the recorded cases run, since none of them is about a particular one.
@@ -189,4 +202,127 @@ fn a_repro_carries_its_seed_because_the_faults_alone_need_not_fail() {
         Outcome::Pass,
         "seed {HOLDS_UP} meets the same faults and is not the run the file is of"
     );
+}
+
+/// Systems that are not chronoloop's: one node that greets another, once or until it is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Greeter {
+    Once,
+    Twice,
+}
+
+impl fmt::Display for Greeter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Once => "greets once",
+            Self::Twice => "greets twice",
+        })
+    }
+}
+
+impl FromStr for Greeter {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        [Self::Once, Self::Twice]
+            .into_iter()
+            .find(|greeter| greeter.to_string() == text)
+            .ok_or_else(|| format!("nobody here {text}"))
+    }
+}
+
+impl Greeter {
+    /// Runs it: a greeting a second, and a failure if none of them arrives.
+    fn run(self, seed: u64, faults: &FaultSchedule) -> Result<Outcome, RunError> {
+        let mut executor = Executor::new();
+        let network = VirtualNetwork::new(executor.handle(), SeededRng::from_seed(seed));
+        let (sender, receiver) = (network.add_node(), network.add_node());
+        network.set_faults(faults.clone());
+
+        let to = receiver.id();
+        let clock = executor.handle();
+        let greetings = match self {
+            Self::Once => 1,
+            Self::Twice => 2,
+        };
+        executor.spawn(async move {
+            for nth in 1..=greetings {
+                let at = VirtualTime::ZERO.saturating_add(Duration::from_secs(nth));
+                clock.sleep_until(at).await;
+                sender.send(to, "hello");
+            }
+        });
+        let greeted = Rc::new(Cell::new(false));
+        let heard = Rc::clone(&greeted);
+        let clock = executor.handle();
+        executor.spawn(async move {
+            let answer = clock.timeout(Duration::from_secs(5), receiver.recv()).await;
+            heard.set(answer.is_ok());
+        });
+        executor.run()?;
+
+        if greeted.get() {
+            return Ok(Outcome::Pass);
+        }
+        Ok(Outcome::Fail {
+            reason: Reason::new("nobody was greeted")?,
+            step: 0,
+        })
+    }
+}
+
+/// What a system of this file's own leaves behind when it breaks, recorded from an actual run.
+const GREETER_REPRO: &str = "chronoloop repro greets once seed 3\n\
+     failed at step 0: nobody was greeted\n\
+     chronoloop faults\n\
+     partition on node 0 -> node 1 from 1.000000000s until 1.000000001s\n";
+
+#[test]
+fn a_system_from_outside_the_crate_is_shrunk_saved_and_reproduced() {
+    // The whole pipeline over a system chronoloop has never heard of. Two outages go in, one of
+    // them on a link nothing is sent on; the file holds the other, and names the system itself.
+    let faults = schedule(
+        "chronoloop faults\n\
+         partition on node 0 -> node 1 from 0.000000000s until 1.500000000s\n\
+         partition on node 1 -> node 0 from 0.000000000s until forever\n",
+    );
+    let reduction = shrink(&faults, |candidate| Greeter::Once.run(3, candidate))
+        .unwrap_or_else(|e| panic!("the greeter did not finish: {e}"))
+        .unwrap_or_else(|| panic!("a greeting sent once into an outage is lost"));
+    let repro = Repro::new(
+        Greeter::Once,
+        3,
+        reduction.schedule().clone(),
+        reduction.outcome().clone(),
+    )
+    .unwrap_or_else(|e| panic!("a reduced failure is a failure: {e}"));
+    assert_eq!(repro.to_string(), GREETER_REPRO);
+
+    // From the text on, so what is run again is what a file says, the system included.
+    let read: Repro<Greeter> = GREETER_REPRO
+        .parse()
+        .unwrap_or_else(|e| panic!("the greeter's repro is a repro: {e}"));
+    let again = |greeter: Greeter| {
+        greeter
+            .run(read.seed(), read.faults())
+            .unwrap_or_else(|e| panic!("the greeter did not finish: {e}"))
+    };
+    assert!(again(*read.system()).reproduces(read.expected()));
+    assert_eq!(
+        again(Greeter::Twice),
+        Outcome::Pass,
+        "the same seed and faults hold up in the other system, so the name is what is read"
+    );
+}
+
+#[test]
+fn a_repro_of_another_system_is_refused_by_name() {
+    // Either way round: a file this crate's systems wrote is not the greeter's, and the greeter's
+    // is not one of theirs. Run against the wrong system it would fail to reproduce, which reads as
+    // the bug having gone away.
+    let unknown = |name: &str| ParseReproError::UnknownSystem {
+        name: name.to_owned(),
+    };
+    assert_eq!(REPRO.parse::<Repro<Greeter>>(), Err(unknown("quorum")));
+    assert_eq!(GREETER_REPRO.parse::<Repro>(), Err(unknown("greets once")));
 }

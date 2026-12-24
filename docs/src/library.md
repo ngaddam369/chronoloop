@@ -6,7 +6,6 @@ You can run a control loop of your own under chronoloop, judge it, sweep it and 
 
 - **Your code must use chronoloop's traits.** Existing `tokio` code does not run unmodified. Your loop asks for the time, for random values and for messages through the `Clock`, `Rng` and `Network` traits.
 - **The command line does not know your system.** Its commands run only the built-in systems. You call the library from a test or a program of your own.
-- **A `Repro` cannot name your system.** A repro file names `quorum` or `reconciler` and nothing else. You can still save the parts: the seed, the `FaultSchedule` and the `Outcome` each write themselves as text, and the last two read back.
 - **chronoloop only simulates.** It has no clock or network for production. The same loop can run there if you implement the traits for it. [Running the same loop for real](#running-the-same-loop-for-real) shows how.
 - **The crate is version 0.1.0 and is not on crates.io.** Depend on it by its git address:
 
@@ -99,6 +98,7 @@ $ cargo run -q --example own_system
 Trusting: 8 of 20 seeds broke
 seed 4: failed at step 2: replicas stayed missing
 
+chronoloop repro web-trusting seed 4
 failed at step 2: replicas stayed missing
 chronoloop faults
 loss 1 in 2 on node 0 -> node 1 from 0.474044135s until 0.474044136s
@@ -120,12 +120,25 @@ The `Looking` version holds up under the same faults. It loses the same message,
 
 ## Save a failure
 
-A fault schedule and an outcome can be written to a file and read back:
+A `Repro` is a failure as text: the system, the seed, the failure to expect, and the faults. The program above prints one for the seed it shrank. Put that text in a file, and a test can run it again later.
 
-- `FaultSchedule`, `Trace`, `Recording` and `Outcome` implement both `Display` and `FromStr`.
-- The seed is a number. `Trace` and `Recording` carry it on their first line.
+The file names the system it is of. `Repro<S>` takes the name from a type of yours that implements `Display` and `FromStr`. Here that is `Version`:
 
-[File formats](file-formats.md) describes each one.
+```rust
+{{#include ../../examples/own_system.rs:name}}
+```
+
+Reading the file back gives everything needed to run it again:
+
+```rust
+{{#include ../../examples/own_system.rs:reproduce}}
+```
+
+A repro of any other system is refused when it is read. Without that, it would run against the wrong code, and the bug would look fixed. If you want to accept any name, use `Repro<Name>` and compare it yourself.
+
+`chronoloop reproduce` knows only the built-in systems, so it refuses your files. Your own program has to run them.
+
+`Trace`, `Recording`, `FaultSchedule` and `Outcome` can be written and read back in the same way. [File formats](file-formats.md) describes each one.
 
 ## Fork your system
 

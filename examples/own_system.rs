@@ -1,4 +1,4 @@
-//! A control loop that is not part of chronoloop, run, judged, swept and shrunk.
+//! A control loop that is not part of chronoloop, run, judged, swept, shrunk and saved.
 //!
 //! A controller keeps three replicas of a web server running by asking an API server to start the
 //! ones that are missing. Its first version has a bug, and a sweep finds it.
@@ -6,7 +6,9 @@
 //! Run it with `cargo run --example own_system`.
 
 use core::cell::RefCell;
+use core::fmt;
 use core::num::{NonZeroU64, NonZeroUsize};
+use core::str::FromStr;
 use core::time::Duration;
 use std::error::Error;
 use std::rc::Rc;
@@ -19,6 +21,7 @@ use chronoloop::history::Entry;
 use chronoloop::invariant::{self, Invariant};
 use chronoloop::net::{Link, Network, NodeId, VirtualNetwork};
 use chronoloop::outcome::{Outcome, Reason};
+use chronoloop::repro::Repro;
 use chronoloop::rng::{Rng, SeededRng};
 use chronoloop::shrink::shrink;
 use chronoloop::store::StateStore;
@@ -61,6 +64,30 @@ enum Version {
     /// Looks again on every pass.
     Looking,
 }
+
+// ANCHOR: name
+/// How each version is named in a saved failure.
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Trusting => "web-trusting",
+            Self::Looking => "web-looking",
+        })
+    }
+}
+
+impl FromStr for Version {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "web-trusting" => Ok(Self::Trusting),
+            "web-looking" => Ok(Self::Looking),
+            _ => Err(format!("{text} is not a version of the controller")),
+        }
+    }
+}
+// ANCHOR_END: name
 
 // ANCHOR: controller
 /// The control loop under test.
@@ -197,6 +224,27 @@ fn judge(version: Version, seed: u64, faults: &FaultSchedule) -> Result<Outcome,
 }
 // ANCHOR_END: judge
 
+// ANCHOR: reproduce
+/// Runs again what a saved failure names, and shows the step it fails at.
+fn reproduce(saved: &str) -> Result<(), Box<dyn Error>> {
+    let repro: Repro<Version> = saved.parse()?;
+    let (version, seed, faults) = (*repro.system(), repro.seed(), repro.faults());
+
+    let outcome = judge(version, seed, faults)?;
+    if !outcome.reproduces(repro.expected()) {
+        println!("\nthe failure did not come back: {outcome}");
+        return Ok(());
+    }
+    if let Outcome::Fail { step, .. } = outcome {
+        let (trace, store) = run(version, seed, faults)?;
+        let failed = trace.at(step).ok_or("the trace has the step it names")?;
+        let world = store.get(failed.state()).ok_or("the state was kept")?;
+        println!("\nstep {step}: {}\n{}", failed.event(), list(&world));
+    }
+    Ok(())
+}
+// ANCHOR_END: reproduce
+
 // ANCHOR: main
 fn main() -> Result<(), Box<dyn Error>> {
     let faults: FaultSchedule = "chronoloop faults\n\
@@ -221,14 +269,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         let seed = first.seed();
         let reduced = shrink(&faults, |candidate| judge(version, seed, candidate))?
             .ok_or("the seed broke, so there is something to reduce")?;
-        print!("\n{}\n{}", reduced.outcome(), reduced.schedule());
+        let (schedule, outcome) = (reduced.schedule().clone(), reduced.outcome().clone());
+        let saved = Repro::new(version, seed, schedule, outcome)?.to_string();
+        print!("\n{saved}");
 
-        if let Outcome::Fail { step, .. } = reduced.outcome() {
-            let (trace, store) = run(version, seed, reduced.schedule())?;
-            let failed = trace.at(*step).ok_or("the trace has the step it names")?;
-            let world = store.get(failed.state()).ok_or("the state was kept")?;
-            println!("\nstep {step}: {}\n{}", failed.event(), list(&world));
-        }
+        reproduce(&saved)?;
     }
     Ok(())
 }

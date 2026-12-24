@@ -29,6 +29,9 @@ pub mod ring;
 /// name. Each is written as the module it lives in, so a person reading the header knows which file
 /// to open.
 ///
+/// These are the systems that come with chronoloop. One of your own is named by a type of your own,
+/// which [`Repro`](crate::repro::Repro) takes in place of this one.
+///
 /// The exchange and the ring take no faults — a schedule has nothing to say to either — so a repro
 /// could never be of them. The replicated log takes faults but is not here yet: nothing writes a
 /// repro of it, so there is no file for its name to be read off.

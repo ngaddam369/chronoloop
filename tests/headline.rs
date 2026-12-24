@@ -60,7 +60,7 @@ fn hunt(count: u64) -> (u64, Vec<String>) {
 fn the_committed_repro_no_longer_reproduces() {
     // Not merely a failure of some other kind: the run the file names now holds up outright.
     let repro = found();
-    assert_eq!(repro.system(), System::Reconciler);
+    assert_eq!(repro.system(), &System::Reconciler);
 
     let produced = System::Reconciler
         .run(repro.seed(), repro.faults())
