@@ -1,6 +1,7 @@
 //! Two tasks taking turns over the virtual clock, the shape a simulated system takes.
 
 use core::cell::RefCell;
+use core::task::Poll;
 use std::rc::Rc;
 
 use chronoloop::clock::{Clock, VirtualTime};
@@ -73,4 +74,69 @@ fn two_tasks_exchange_messages_over_hours_of_virtual_time() {
     ];
     assert_eq!(log, want);
     assert_eq!(ended_at, 2 * HOUR + 2 * SECOND);
+}
+
+#[test]
+fn a_second_run_starts_where_the_first_one_ended() {
+    // One executor run twice, with work spawned in between. The first run's work leaves a wake-up
+    // behind it, between the end of that run and the end of the next; nothing in the second run is
+    // waiting for it, so the second run's history and its end are its own.
+    let mut executor = Executor::new();
+    let recorder = Recorder::new();
+
+    let clock = executor.handle();
+    let history = recorder.clone();
+    executor.spawn(async move {
+        clock.sleep_until(VirtualTime::from_nanos(SECOND)).await;
+        core::future::poll_fn(|cx| {
+            clock.schedule_wake(VirtualTime::from_nanos(2 * SECOND), cx.waker().clone());
+            Poll::Ready(())
+        })
+        .await;
+        history.record(&clock, "first run");
+    });
+    assert_eq!(finish(&mut executor), SECOND);
+
+    let clock = executor.handle();
+    let history = recorder.clone();
+    executor.spawn(async move {
+        history.record(&clock, "second run began");
+        clock.sleep_until(VirtualTime::from_nanos(HOUR)).await;
+        history.record(&clock, "second run");
+    });
+    // And one that is over at once, so a run with nothing left to wait for ends where it began.
+    assert_eq!(finish(&mut executor), HOUR);
+    executor.spawn(async {});
+    assert_eq!(finish(&mut executor), HOUR);
+
+    assert_eq!(
+        recorder.finish().expect("every message is one line"),
+        [
+            entry(SECOND, "first run"),
+            entry(SECOND, "second run began"),
+            entry(HOUR, "second run"),
+        ]
+    );
+}
+
+#[test]
+fn a_second_run_that_stalls_stops_where_its_own_work_did() {
+    // The one place a leftover wake-up could show from outside: nothing is polled after a stall,
+    // so the clock says where the run got to and there is no later instant to hide it.
+    let mut executor = Executor::new();
+    let clock = executor.handle();
+    executor.spawn(core::future::poll_fn(move |cx| {
+        clock.schedule_wake(VirtualTime::from_nanos(HOUR), cx.waker().clone());
+        Poll::Ready(())
+    }));
+    assert_eq!(finish(&mut executor), 0);
+
+    let clock = executor.handle();
+    executor.spawn(async move {
+        clock.sleep_until(VirtualTime::from_nanos(SECOND)).await;
+        core::future::pending::<()>().await;
+    });
+
+    assert!(executor.run().is_err(), "a task that never finishes stalls");
+    assert_eq!(executor.handle().now().as_nanos(), SECOND);
 }

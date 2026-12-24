@@ -112,6 +112,10 @@ impl Handle {
 
     /// Schedules `waker` to be woken once the simulation reaches the instant `at`.
     ///
+    /// A wake-up belongs to whoever schedules it. One left behind still wakes its task if that task
+    /// is unfinished, for work it may no longer be waiting for; once the task has finished, it is
+    /// passed over and does not move the clock.
+    ///
     /// Returns the identifier that [`Handle::cancel_wake`] takes to call the wake-up off again.
     pub fn schedule_wake(&self, at: VirtualTime, waker: Waker) -> EventId {
         self.shared.borrow_mut().queue.push(at, waker)
@@ -357,7 +361,7 @@ impl<T> Future for JoinHandle<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ExecutorError {
-    /// An event was scheduled for an instant the simulation had already passed.
+    /// An unfinished task was woken by an event scheduled for an instant already passed.
     Clock(ClockError),
     /// The run ran out of events while tasks were still waiting, so nothing can make progress.
     Stalled {
@@ -399,7 +403,8 @@ impl From<ClockError> for ExecutorError {
 /// Runs tasks over virtual time, one thread and one task at a time.
 ///
 /// The loop polls every ready task until none can make further progress, then takes the earliest
-/// event off the queue, moves the clock to that instant and wakes whoever was waiting for it.
+/// event off the queue, wakes whoever was waiting for it and moves the clock to that instant. An
+/// event nobody is left to wait for moves nothing.
 /// Tasks ready at the same moment are always polled in task order, so a run's interleaving comes
 /// from the schedule alone and repeats exactly on the next run.
 #[derive(Default)]
@@ -448,18 +453,24 @@ impl Executor {
 
     /// Runs until every task has finished, and stops the clock where the last one left it.
     ///
-    /// Events still queued when the final task finishes are left undelivered: with no task left to
-    /// observe them, delivering them would only carry the clock past the end of the work. The
-    /// instant the run ends at is therefore the instant the work ended at. They stay in the queue,
-    /// so running this executor again after spawning more tasks delivers them then.
+    /// The clock moves only to an instant that an unfinished task is woken at. An event that wakes
+    /// nobody, because the task that scheduled it has finished, is passed over. It makes no
+    /// difference whether that task finished in this run or in an earlier run of this executor.
+    ///
+    /// Events still queued when the final task finishes are left where they are, so the instant the
+    /// run ends at is the instant the work ended at.
     ///
     /// # Errors
     ///
     /// Returns [`ExecutorError::Stalled`] if the events run out while tasks are still waiting, and
-    /// [`ExecutorError::Clock`] if an event was scheduled for an instant already passed.
+    /// [`ExecutorError::Clock`] if an unfinished task is woken by an event scheduled for an instant
+    /// already passed.
     pub fn run(&mut self) -> Result<(), ExecutorError> {
+        // The instant of the event just delivered, which the clock has yet to move to. The tasks
+        // ready before the first event are ready where the clock already stands.
+        let mut due = None;
         loop {
-            self.poll_ready();
+            self.poll_ready(due)?;
             if self.tasks.is_empty() {
                 return Ok(());
             }
@@ -472,8 +483,10 @@ impl Executor {
                 });
             };
 
-            self.shared.borrow_mut().clock.advance_to(scheduled.at)?;
+            // Woken before the clock moves, because who it wakes is what says whether the clock
+            // should. Waking only marks a task ready, so no task can see the difference.
             scheduled.event.wake();
+            due = Some(scheduled.at);
         }
     }
 
@@ -491,16 +504,23 @@ impl Executor {
     }
 
     /// Polls ready tasks until none is left, including tasks woken or spawned during this pass.
-    fn poll_ready(&mut self) {
+    ///
+    /// The clock moves to `due` in front of the first task polled, and so not at all if there is
+    /// none: an instant only finished tasks were woken at is one nothing was waiting for.
+    fn poll_ready(&mut self, mut due: Option<VirtualTime>) -> Result<(), ClockError> {
         loop {
             self.adopt_spawned();
             let Some(id) = self.ready.take_lowest() else {
-                return;
+                return Ok(());
             };
             // A task that has already finished may still have live wakers.
             let Some(task) = self.tasks.get_mut(&id) else {
                 continue;
             };
+            if let Some(at) = due.take() {
+                // The borrow ends with the statement: nothing may hold it across a poll.
+                self.shared.borrow_mut().clock.advance_to(at)?;
+            }
             let Task { future, waker } = task;
             let mut cx = Context::from_waker(waker);
             if future.as_mut().poll(&mut cx).is_ready() {
@@ -888,6 +908,184 @@ mod tests {
         assert_eq!(*log.borrow(), [(0, "polled".to_owned())]);
         // The run ended with the last task, so the wake-up it left behind never moved the clock.
         assert_eq!(executor.handle().now(), VirtualTime::ZERO);
+    }
+
+    /// Arranges a wake-up for each instant without waiting for any of them, then finishes.
+    fn spawn_litterer(executor: &mut Executor, instants: &'static [u64]) {
+        let handle = executor.handle();
+        executor.spawn(core::future::poll_fn(move |cx| {
+            for &at in instants {
+                handle.schedule_wake(t(at), cx.waker().clone());
+            }
+            Poll::Ready(())
+        }));
+    }
+
+    #[test]
+    fn a_wake_up_nobody_is_left_to_hear_does_not_move_the_clock() {
+        // A stall is where the clock's position shows, since nothing is polled after it: the
+        // instant it stopped at has to be one something in the simulation was waiting for.
+        struct Case {
+            name: &'static str,
+            /// Whether the task that leaves the wake-ups behind gets a run of its own.
+            earlier_run: bool,
+            left_behind: &'static [u64],
+            /// The waits a task that finishes makes beside the one that never does.
+            sleeps: &'static [u64],
+            want: u64,
+        }
+        let cases = [
+            Case {
+                name: "left behind by an earlier run",
+                earlier_run: true,
+                left_behind: &[50],
+                sleeps: &[],
+                want: 0,
+            },
+            Case {
+                name: "left behind earlier in the same run",
+                earlier_run: false,
+                left_behind: &[50],
+                sleeps: &[],
+                want: 0,
+            },
+            Case {
+                name: "left behind on both sides of an instant that is waited for",
+                earlier_run: false,
+                left_behind: &[10, 50],
+                sleeps: &[30],
+                want: 30,
+            },
+        ];
+
+        for case in cases {
+            let log: Log = Log::default();
+            let mut executor = Executor::new();
+            spawn_litterer(&mut executor, case.left_behind);
+            if case.earlier_run {
+                assert_eq!(executor.run(), Ok(()), "{}", case.name);
+            }
+            spawn_sleeper(&mut executor, "waits", case.sleeps, &log);
+            let parked = executor
+                .spawn(Park {
+                    label: "parked",
+                    slot: WakerSlot::default(),
+                    log: Rc::clone(&log),
+                    handle: executor.handle(),
+                    parked: false,
+                })
+                .id();
+
+            assert_eq!(
+                executor.run(),
+                Err(ExecutorError::Stalled {
+                    pending: vec![parked],
+                }),
+                "{}",
+                case.name
+            );
+            assert_eq!(
+                executor.handle().now().as_nanos(),
+                case.want,
+                "{}",
+                case.name
+            );
+        }
+    }
+
+    #[test]
+    fn an_event_that_wakes_a_finished_task_and_a_live_one_moves_the_clock() {
+        /// One waker that wakes everyone given to it, as a combinator's own waker may.
+        struct Everyone(Vec<Waker>);
+
+        impl Wake for Everyone {
+            fn wake(self: Arc<Self>) {
+                for waker in &self.0 {
+                    waker.wake_by_ref();
+                }
+            }
+        }
+
+        // The finished task was spawned first, so its mark is the one the loop comes to first: it
+        // must not use up the instant that the live task behind it is being woken at.
+        let mut executor = Executor::new();
+        let finished = WakerSlot::default();
+        let slot = Rc::clone(&finished);
+        executor.spawn(core::future::poll_fn(move |cx| {
+            *slot.borrow_mut() = Some(cx.waker().clone());
+            Poll::Ready(())
+        }));
+
+        let handle = executor.handle();
+        let woken_at: Rc<RefCell<Vec<u64>>> = Rc::default();
+        let polls = Rc::clone(&woken_at);
+        let mut armed = false;
+        executor.spawn(core::future::poll_fn(move |cx| {
+            polls.borrow_mut().push(handle.now().as_nanos());
+            if armed {
+                return Poll::Ready(());
+            }
+            armed = true;
+            let mut everyone: Vec<Waker> = finished.borrow_mut().take().into_iter().collect();
+            everyone.push(cx.waker().clone());
+            handle.schedule_wake(t(10), Waker::from(Arc::new(Everyone(everyone))));
+            Poll::Pending
+        }));
+
+        assert_eq!(executor.run(), Ok(()));
+        assert_eq!(*woken_at.borrow(), [0, 10]);
+    }
+
+    #[test]
+    fn a_wake_up_in_the_past_nobody_is_left_to_hear_is_not_an_error() {
+        // The clock is asked to go back only by a task still there to be woken. One that asked and
+        // then finished is asking for nothing.
+        let log: Log = Log::default();
+        let mut executor = Executor::new();
+        let handle = executor.handle();
+        executor.spawn(async move {
+            handle.sleep_until(t(100)).await;
+            core::future::poll_fn(|cx| {
+                handle.schedule_wake(t(50), cx.waker().clone());
+                Poll::Ready(())
+            })
+            .await;
+        });
+        spawn_sleeper(&mut executor, "waits", &[200], &log);
+
+        assert_eq!(executor.run(), Ok(()));
+        assert_eq!(
+            *log.borrow(),
+            entries(&[(200, "waits wake"), (200, "waits done")])
+        );
+    }
+
+    #[test]
+    fn a_wake_up_an_unfinished_task_asked_for_itself_moves_the_clock() {
+        // The other side of the cases above: a wake-up armed by hand rather than through a wait is
+        // still one its task is there to hear, whichever task armed it and whoever ran before.
+        let log: Log = Log::default();
+        let mut executor = Executor::new();
+        spawn_litterer(&mut executor, &[5]);
+        assert_eq!(executor.run(), Ok(()));
+
+        let slot = WakerSlot::default();
+        executor.spawn(Park {
+            label: "parked",
+            slot: Rc::clone(&slot),
+            log: Rc::clone(&log),
+            handle: executor.handle(),
+            parked: false,
+        });
+        executor.spawn(WakeOthers {
+            handle: executor.handle(),
+            at: t(10),
+            slots: vec![slot],
+            armed: false,
+        });
+
+        assert_eq!(executor.run(), Ok(()));
+        assert_eq!(*log.borrow(), entries(&[(10, "parked woken")]));
     }
 
     #[test]
