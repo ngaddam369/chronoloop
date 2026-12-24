@@ -763,7 +763,7 @@ fn shrinking_a_failing_run_writes_the_repro_it_reduces_to() {
     assert_eq!(
         stdout(&shrunk).len(),
         302,
-        "a failing run of a five-node system, in under a third of a kilobyte"
+        "a failing run of a six-node system, in under a third of a kilobyte"
     );
 }
 

@@ -8,7 +8,7 @@
 //!
 //! The first text pinned below is 302 bytes long — counted off that literal rather than asserted
 //! beside it, since the literal already fixes it. That is the size the artifact is claimed at: a
-//! failing run of a five-node system, in under a third of a kilobyte, the system named in it.
+//! failing run of a six-node system, in under a third of a kilobyte, the system named in it.
 //!
 //! One limit, stated rather than left to be found. The outage schedule below reduces to the same
 //! three partitions under every seed, so the cases built on it stay green with the engine cut off

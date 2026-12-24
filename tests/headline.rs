@@ -1,9 +1,9 @@
 //! A bug found blind, kept as a file, and fixed — with the file still saying what it was.
 //!
 //! The reconciler's timeline moves `users`' primary out of west into east at 23 seconds. A controller
-//! that asks for every difference at once asks for the promote of east and the delete of west in one
-//! pass, and each is a message of its own, so the wire lands them in either order; if the delete
-//! lands while east is still catching up, the data goes with it. A sweep found that with no hint —
+//! that asks for every difference at once asks for the delete of west as soon as west is wanted for
+//! nothing, whether or not east is ready to be promoted; if the delete lands while east is still
+//! catching up, the data goes with it. A sweep found that with no hint —
 //! every seed thrown its own trouble by [`reconciler::drawn_faults`], knowing only the link and when
 //! the passes are — on 50 of 500 seeds, and the lowest of them, seed 5, cut down to one fault. That
 //! repro is committed beside this file, written by `chronoloop corner --seed 5` against `712ae86`,

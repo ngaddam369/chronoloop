@@ -12,9 +12,11 @@
 //! # A failure points into the trace it is a failure of
 //!
 //! [`Outcome::Fail`] carries the step the run failed at, which is an index into the [`crate::trace::Trace`]
-//! the same run produced. That is what makes a verdict worth reading: `inspect <path> --step <n>`
-//! is the next thing a person types, and the comparison with the step before it is the one after
-//! that. A system therefore has to derive its outcome from the same observations its steps are
+//! the same run produced. That is what makes a verdict worth reading: the state that step left the
+//! run in is the next thing a person looks at, and the comparison with the step before it is the one
+//! after that. [`crate::diff::list`] and [`crate::diff::diff`] show both, for any system whose run
+//! hands back its trace and its store; the command line's `inspect` and `diff` run the ring alone.
+//! A system therefore has to derive its outcome from the same observations its steps are
 //! derived from, so that the step a failure names is one the trace has.
 //!
 //! # Why the step is not part of what makes two failures the same
@@ -453,8 +455,8 @@ mod tests {
 
     #[test]
     fn an_outcome_says_how_the_run_went_on_one_line() {
-        // Pinned as literals: this is what a person is shown, and the step is in it because
-        // `inspect --step` is the next thing they type.
+        // Pinned as literals: this is what a person is shown, and the step is in it because the
+        // state that step left the run in is the next thing they look at.
         struct Case {
             name: &'static str,
             outcome: Outcome,

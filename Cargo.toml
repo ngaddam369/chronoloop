@@ -52,7 +52,6 @@ pedantic = { level = "deny", priority = -1 }
 # Allow-list: pedantic lints that fight this codebase rather than improve it.
 # Keep this list short and justified — widening it silently defeats the point.
 module_name_repetitions = "allow" # clock::VirtualClock reads better than clock::Virtual
-missing_errors_doc = "allow"      # re-enable once the error taxonomy settles
 must_use_candidate = "allow"      # would demand #[must_use] on nearly every constructor
 
 # The portable hasher is the whole cost of a debug run: every step's state is hashed, and unoptimised

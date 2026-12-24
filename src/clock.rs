@@ -220,6 +220,10 @@ impl VirtualClock {
     /// Advancing to the current instant succeeds, since several events may share one instant.
     /// Advancing to an earlier instant fails with [`ClockError::Backwards`] and leaves the clock
     /// where it was: a clock that moved backwards would reorder a replayed history.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ClockError::Backwards`] if `target` is earlier than the current instant.
     pub fn advance_to(&mut self, target: VirtualTime) -> Result<(), ClockError> {
         if target < self.now {
             return Err(ClockError::Backwards {

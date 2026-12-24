@@ -46,8 +46,9 @@
 //! but one, and the timeline this module runs reaches it: when a database's primary is moved out of
 //! a region that is wanted for nothing, the old primary has to go and the new one has to be
 //! promoted, and if the delete lands while the standby to be promoted is still catching up, the data
-//! goes with it. A decision that asks for both at once leaves that to the draws, and a blind sweep
-//! found the runs where the draws went the wrong way.
+//! goes with it. A decision that asks for the delete as soon as the region is wanted for nothing,
+//! whether or not the standby has caught up, leaves that to the draws, and a blind sweep found the
+//! runs where the draws went the wrong way.
 //!
 //! So [`reconcile`] does not ask for the delete at all while the replica is its database's primary.
 //! It asks for the promote, which only goes to a standby that has caught up, so the data has
@@ -156,11 +157,11 @@ const CATCHING_UP: RangeInclusive<Duration> = Duration::from_secs(2)..=Duration:
 /// Each change falls between two passes, so the pass after it sees it — or a look requeued late in
 /// the pass before, which can open as late as 23s. The last one evacuates west: `users`' primary is
 /// wanted in east, where its standby is, and west is wanted for nothing. It was placed for a
-/// controller with no requeue that asked for the promote and the delete at once: asked for on the
-/// first pass, east exists by 7.4s at the latest and is in sync by 23.4s, and the pass after the
-/// change opens at 25s, so only a run held up on its way there found east still catching up — the
-/// run that controller lost the data on. This one does not need the placement: whichever look first
-/// sees the evacuation, it promotes east only once east is ready and leaves west until it has
+/// controller with no requeue that asked for the delete as soon as west was wanted for nothing: asked
+/// for on the first pass, east exists by 7.4s at the latest and is in sync by 23.4s, and the pass
+/// after the change opens at 25s, so only a run held up on its way there found east still catching up
+/// — the run that controller lost the data on. This one does not need the placement: whichever look
+/// first sees the evacuation, it promotes east only once east is ready and leaves west until it has
 /// stepped down.
 const TIMELINE: &[(u64, &str, &str, &[&str])] = &[
     (0, "orders", "east", &["west"]),

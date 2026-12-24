@@ -124,6 +124,12 @@ impl Reduction {
 /// assert_eq!(reduced.outcome().to_string(), "failed at step 0: the way out is cut");
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns whatever `run` returned the first time it could not say how a run went, whether for
+/// `faults` itself or for a candidate. The reduction stops there and what it had kept so far is
+/// lost: a run that could not finish is not a run that held up, so it is not taken for one.
 pub fn shrink<E, F>(faults: &FaultSchedule, mut run: F) -> Result<Option<Reduction>, E>
 where
     F: FnMut(&FaultSchedule) -> Result<Outcome, E>,
@@ -648,8 +654,8 @@ mod tests {
     #[test]
     fn a_reduction_reports_the_failure_of_the_run_it_kept() {
         // The step belongs to the schedule handed back, not to the one handed in. A reader takes the
-        // step to `inspect`, and a step from a run that is no longer on offer sends them to the wrong
-        // place. Here the step counts the faults, so the two cannot be confused.
+        // step to that run's trace, and a step from a run that is no longer on offer sends them to the
+        // wrong place. Here the step counts the faults, so the two cannot be confused.
         let all = spread();
         let needed = [all[0]];
         let reduction = shrink(&FaultSchedule::new(all), |candidate| {

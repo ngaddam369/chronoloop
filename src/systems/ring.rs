@@ -129,6 +129,11 @@ impl Names {
 /// assert!(store.get(trace.steps()[0].state()).is_some());
 /// # Ok::<(), chronoloop::systems::RunError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`RunError`] if the simulation could not finish, or if the run wrote down something that
+/// could not be read back.
 pub fn run(seed: u64) -> Result<(Trace, StateStore), RunError> {
     let (steps, store) = collect(observe(seed, |_, rng| rng)?)?;
     Ok((Trace::new(seed, steps), store))
@@ -152,6 +157,10 @@ pub fn run(seed: u64) -> Result<(Trace, StateStore), RunError> {
 /// assert_eq!(again.fork(), Some(back_to_itself));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`RunError`] for the same reasons [`run`] does.
 pub fn forked(seed: u64, fork: Fork) -> Result<(Trace, StateStore), RunError> {
     // A generator of the fork's own seed, handing out one seed per generator of the run in the order
     // the run's seed handed out theirs. When the two seeds are the same it hands out the same ones.

@@ -448,9 +448,12 @@ impl Executor {
 
     /// Runs until every task has finished, and stops the clock where the last one left it.
     ///
-    /// Events still queued when the final task finishes are discarded rather than run out: with no
-    /// task left to observe them, delivering them would only carry the clock past the end of the
-    /// work. The instant the run ends at is therefore the instant the work ended at.
+    /// Events still queued when the final task finishes are left undelivered: with no task left to
+    /// observe them, delivering them would only carry the clock past the end of the work. The
+    /// instant the run ends at is therefore the instant the work ended at. They stay in the queue,
+    /// so running this executor again after spawning more tasks delivers them then.
+    ///
+    /// # Errors
     ///
     /// Returns [`ExecutorError::Stalled`] if the events run out while tasks are still waiting, and
     /// [`ExecutorError::Clock`] if an event was scheduled for an instant already passed.

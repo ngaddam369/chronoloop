@@ -72,6 +72,11 @@ where
 /// assert_eq!(recording, chronoloop::systems::pingpong::run(7)?);
 /// # Ok::<(), chronoloop::systems::RunError>(())
 /// ```
+///
+/// # Errors
+///
+/// Returns [`RunError`] if the simulation could not finish, or if the run wrote down something that
+/// could not be read back.
 pub fn run(seed: u64) -> Result<Recording, RunError> {
     let mut executor = Executor::new();
     let recorder = Recorder::new();
