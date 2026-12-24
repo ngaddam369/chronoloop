@@ -7,8 +7,8 @@
 //! wire loses what it was asked?
 //!
 //! Schedules are read back from the text a schedule is written in, for the reason
-//! `tests/outcome.rs` gives: a node has no public constructor, and a file is the way a schedule
-//! arrives anyway. The controller is node 0 and the server node 1.
+//! `tests/outcome.rs` gives: a file is the way a schedule arrives. The controller is node 0 and the
+//! server node 1.
 //!
 //! What these cases can and cannot feel: the controller's passes and the timeline of what is wanted
 //! are both fixed, so the seed reaches a run through how long each message spends on the wire and

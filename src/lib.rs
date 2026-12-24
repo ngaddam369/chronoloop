@@ -62,8 +62,8 @@
 //! # Limits
 //!
 //! chronoloop samples seeds. It does **not** prove the absence of bugs; that is model checking's
-//! job. Existing `tokio` code does not run unmodified, and [`Network`] can be implemented only by
-//! the simulated network. The guide has the
+//! job. Existing `tokio` code does not run unmodified: a loop has to be written against the traits
+//! above. The guide has the
 //! [full list](https://ngaddam369.github.io/chronoloop/design.html#limitations), and a
 //! [comparison](https://ngaddam369.github.io/chronoloop/comparison.html) with madsim, turmoil,
 //! shuttle and loom.

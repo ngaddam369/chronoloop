@@ -55,8 +55,7 @@ const BROKE: [u64; 10] = [0, 3, 4, 5, 7, 8, 12, 16, 17, 18];
 
 /// A schedule read back from the text it is written in, failing the test rather than returning.
 ///
-/// A node has no public constructor, so the written form is how a schedule arrives from outside the
-/// crate — and it is how one arrives at a sweep too.
+/// The written form is how a schedule arrives from a file, and it is how one arrives at a sweep too.
 fn faults(text: &str) -> FaultSchedule {
     text.parse()
         .unwrap_or_else(|e| panic!("a test schedule is a schedule: {e}"))

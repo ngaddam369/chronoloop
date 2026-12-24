@@ -1,8 +1,10 @@
 //! A control loop written against a trait of its own, with the simulated network behind it.
 //!
-//! chronoloop's `Network` trait can only be implemented by the simulated network. A loop that also
-//! has to run for real can name the few calls it makes in a trait of its own instead. This file has
-//! the simulated half; the real half would implement the same trait over a real client.
+//! A loop that talks to a real client makes calls to it, and may never see a message. It can name the
+//! few calls it makes in a trait of its own, and be simulated by putting messages behind them. This
+//! file has the simulated half; the real half would implement the same trait over the real client.
+//!
+//! `real_network.rs` is the other way: a loop that sends messages, over a real `Network`.
 //!
 //! Run it with `cargo run --example own_trait`.
 

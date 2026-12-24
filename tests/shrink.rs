@@ -7,8 +7,8 @@
 //! schedule it hands back name the outage that actually caused the failure?
 //!
 //! The schedules are built by **reading them back from the text a schedule is written in**, for the
-//! reason `tests/outcome.rs` and `tests/fault.rs` already give: a node has no public constructor, and
-//! a file is how a schedule arrives. It is also how a reduced one will leave.
+//! reason `tests/outcome.rs` and `tests/fault.rs` already give: a file is how a schedule arrives. It
+//! is also how a reduced one will leave.
 //!
 //! The six-fault schedule below is the one `tests/outcome.rs` runs, deliberately. That file
 //! establishes, one drop at a time, that the failure needs the last three entries and none of the

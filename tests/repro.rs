@@ -73,8 +73,7 @@ const HOLDS_UP: u64 = 1;
 
 /// A schedule read back from the text it is written in, failing the test rather than returning.
 ///
-/// A node has no public constructor, so this is how a schedule arrives from outside the crate — and
-/// it is how a repro's schedule arrives too.
+/// The text is how a schedule arrives from a file, and how a repro's schedule arrives too.
 fn schedule(text: &str) -> FaultSchedule {
     text.parse()
         .unwrap_or_else(|e| panic!("the schedule these cases are written in is a schedule: {e}"))

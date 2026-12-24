@@ -138,6 +138,18 @@ partition on node 0 -> node 1 from 1.500000000s until 3.500000000s
 }
 
 #[test]
+fn a_schedule_built_in_code_is_the_one_its_text_reads_as() {
+    // Built before there is a network to have handed the addresses out, which is where a schedule
+    // is written: the numbers in the text and the numbers in the code are the same numbers.
+    let built = outage(NodeId::from_index(3), NodeId::from_index(12));
+    let text = "\
+chronoloop faults
+partition on node 3 -> node 12 from 1.500000000s until 3.500000000s
+";
+    assert_eq!(text.parse(), Ok(built));
+}
+
+#[test]
 fn a_fault_that_loses_nothing_leaves_the_run_exactly_as_it_was() {
     // A fault in force still draws against its odds, exactly as the link would have. If it drew
     // only when it had something to decide, a run carrying a harmless fault would consume a

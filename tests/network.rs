@@ -4,16 +4,26 @@
 //! `Clock` and a `Network`, which is the whole point of those being traits. What the wire then does
 //! to it — the order answers come back in, whether a request survives at all — is the simulation's
 //! to decide and the seed's to fix.
+//!
+//! One case swaps the simulated wire for a network written in this file, out of nothing but the
+//! crate's public API. That it compiles is most of what it says: a loop written against `Network`
+//! can be run over a network that is not chronoloop's.
 
+use core::cell::RefCell;
+use core::future::Future;
 use core::ops::RangeInclusive;
+use core::pin::Pin;
+use core::task::{Context, Poll, Waker};
 use core::time::Duration;
+use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 
 use chronoloop::clock::Clock;
 use chronoloop::clock::VirtualTime;
 use chronoloop::executor::Executor;
 use chronoloop::fault::{Fault, FaultSchedule, Window};
 use chronoloop::history::{Entry, Recorder};
-use chronoloop::net::{Link, Network, NodeId, Odds, VirtualNetwork};
+use chronoloop::net::{Delivery, Link, Network, NodeId, Odds, VirtualNetwork};
 use chronoloop::rng::{Rng, SeededRng};
 
 const SECOND: u64 = 1_000_000_000;
@@ -293,4 +303,147 @@ fn a_partition_stalls_an_exchange_and_a_heal_resumes_it() {
         log.len() > 1,
         "the attempts made during the outage are in the history too: {log:?}"
     );
+}
+
+/// Every node's messages, and whoever is waiting for one, on the network below.
+#[derive(Default)]
+struct Post {
+    boxes: BTreeMap<NodeId, VecDeque<Delivery<&'static str>>>,
+    waiting: BTreeMap<NodeId, Waker>,
+}
+
+/// One node of a network that is not chronoloop's: what is sent lands at once and is never lost.
+struct Direct {
+    id: NodeId,
+    post: Rc<RefCell<Post>>,
+}
+
+/// The wait for a message on that network.
+struct DirectRecv {
+    id: NodeId,
+    post: Rc<RefCell<Post>>,
+}
+
+impl Network for Direct {
+    type Message = &'static str;
+    type Recv = DirectRecv;
+
+    fn id(&self) -> NodeId {
+        self.id
+    }
+
+    fn send(&self, to: NodeId, message: &'static str) {
+        let waiting = {
+            let mut post = self.post.borrow_mut();
+            post.boxes
+                .entry(to)
+                .or_default()
+                .push_back(Delivery::new(self.id, message));
+            post.waiting.remove(&to)
+        };
+        if let Some(waker) = waiting {
+            waker.wake();
+        }
+    }
+
+    fn recv(&self) -> DirectRecv {
+        DirectRecv {
+            id: self.id,
+            post: Rc::clone(&self.post),
+        }
+    }
+}
+
+impl Future for DirectRecv {
+    type Output = Delivery<&'static str>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut post = self.post.borrow_mut();
+        let landed = post.boxes.get_mut(&self.id).and_then(VecDeque::pop_front);
+        if let Some(delivery) = landed {
+            return Poll::Ready(delivery);
+        }
+        post.waiting.insert(self.id, cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+impl Drop for DirectRecv {
+    fn drop(&mut self) {
+        // The borrow ends with the statement, so the waker is dropped outside it.
+        let registered = self.post.borrow_mut().waiting.remove(&self.id);
+        drop(registered);
+    }
+}
+
+#[test]
+fn a_loop_written_against_the_trait_runs_over_a_network_from_outside_the_crate() {
+    // The same `client` and `server` the cases above put on the simulated wire, unchanged. The
+    // server answers whoever the delivery says sent the request, so an answer that arrives says the
+    // sender a delivery was made with is the sender it hands back.
+    const PATIENCE: Duration = Duration::from_secs(3);
+
+    let mut executor = Executor::new();
+    let recorder = Recorder::new();
+    let post = Rc::<RefCell<Post>>::default();
+    let node = |index| Direct {
+        id: NodeId::from_index(index),
+        post: Rc::clone(&post),
+    };
+    let (caller, answerer) = (node(4), node(9));
+    let to = answerer.id();
+
+    let clock = executor.handle();
+    let history = recorder.clone();
+    executor.spawn(async move { client(&clock, &caller, to, PATIENCE, 2, &history).await });
+    let clock = executor.handle();
+    executor.spawn(async move { server(&clock, &answerer, PATIENCE).await });
+
+    executor
+        .run()
+        .unwrap_or_else(|e| panic!("run did not finish: {e}"));
+    let log = recorder.finish().expect("every message is one line");
+    let said: Vec<String> = log.iter().map(Entry::to_string).collect();
+    assert_eq!(said, ["0.000000000s acknowledged on attempt 1"]);
+}
+
+#[test]
+fn a_message_to_a_node_that_was_never_added_goes_nowhere() {
+    // An address can be written down, so one naming nobody can be sent to. The send is a send like
+    // any other and nothing hears it: no node takes the message, and the run finishes.
+    let mut executor = Executor::new();
+    let network: VirtualNetwork<&'static str, SeededRng> =
+        VirtualNetwork::new(executor.handle(), SeededRng::from_seed(7));
+    let (sender, bystander) = (network.add_node(), network.add_node());
+    let nobody = NodeId::from_index(99);
+    let heard = Rc::new(RefCell::new(Vec::new()));
+
+    for (node, sends) in [(sender, true), (bystander, false)] {
+        let clock = executor.handle();
+        let heard = Rc::clone(&heard);
+        executor.spawn(async move {
+            if sends {
+                node.send(nobody, "is anyone there");
+            }
+            let answer = clock.timeout(Duration::from_mins(1), node.recv()).await;
+            heard.borrow_mut().push(answer.is_ok());
+        });
+    }
+
+    executor
+        .run()
+        .unwrap_or_else(|e| panic!("run did not finish: {e}"));
+    assert_eq!(*heard.borrow(), [false, false]);
+}
+
+#[test]
+fn an_address_written_down_is_the_one_a_network_hands_out() {
+    // Nodes are numbered in the order they are added, which is what lets an address be written
+    // before the network it is an address on exists.
+    let executor = Executor::new();
+    let network: VirtualNetwork<(), SeededRng> =
+        VirtualNetwork::new(executor.handle(), SeededRng::from_seed(7));
+    for index in 0..3 {
+        assert_eq!(network.add_node().id(), NodeId::from_index(index));
+    }
 }

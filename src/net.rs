@@ -38,21 +38,36 @@ const DEFAULT_MIN_LATENCY: Duration = Duration::from_millis(1);
 /// The longest an ordinary link takes, when nothing says otherwise.
 const DEFAULT_MAX_LATENCY: Duration = Duration::from_millis(50);
 
-/// A node's address on the simulated network.
+/// A node's address on a network.
 ///
-/// There is no way to write one down: [`VirtualNetwork::add_node`] is the only source of one, so a
-/// message addressed to a node that was never added cannot be expressed and sending needs no way to
-/// fail.
+/// [`VirtualNetwork::add_node`] hands these out, counting up from zero. One can also be written down
+/// with [`NodeId::from_index`], which is how a fault schedule names a node before the network it is
+/// on exists, and how a [`Network`] of your own names its nodes.
+///
+/// So an address may be one no node has. A message sent to it goes nowhere, which is why sending
+/// needs no way to fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(u64);
 
 impl NodeId {
-    /// Names the node a network hands out `index`th.
+    /// Names the node a network hands out `index`th, counting from zero.
     ///
-    /// Crate-private on purpose: reading a fault schedule back from a file has to be able to name
-    /// the node a fault is about, and that parser is the only caller. From outside,
-    /// [`VirtualNetwork::add_node`] is still the only source of an address.
-    pub(crate) fn from_index(index: u64) -> Self {
+    /// ```
+    /// use chronoloop::clock::VirtualTime;
+    /// use chronoloop::fault::{Fault, Window};
+    /// use chronoloop::net::NodeId;
+    ///
+    /// let fault = Fault::Partition {
+    ///     from: NodeId::from_index(0),
+    ///     to: NodeId::from_index(1),
+    ///     during: Window::forever_from(VirtualTime::ZERO),
+    /// };
+    /// assert_eq!(
+    ///     fault.to_string(),
+    ///     "partition on node 0 -> node 1 from 0.000000000s until forever"
+    /// );
+    /// ```
+    pub const fn from_index(index: u64) -> Self {
         Self(index)
     }
 }
@@ -231,6 +246,14 @@ pub struct Delivery<M> {
 }
 
 impl<M> Delivery<M> {
+    /// Creates the delivery of `message`, sent by `sender`.
+    ///
+    /// The simulated network makes its own. This is for a [`Network`] of your own to hand back what
+    /// it received.
+    pub fn new(sender: NodeId, message: M) -> Self {
+        Self { sender, message }
+    }
+
     /// Returns the node the message came from.
     pub fn sender(&self) -> NodeId {
         self.sender
@@ -251,6 +274,10 @@ impl<M> Delivery<M> {
 ///
 /// A system under test names this capability rather than opening a socket, so everything its
 /// messages go through is the simulation's to decide and the run's to record.
+///
+/// [`Endpoint`] is the simulated network's implementation. A loop written against this trait can run
+/// over any other: implement it over a real transport, and the same code runs outside a simulation.
+/// Such a run is not repeatable, since nothing on that side comes from a seed.
 pub trait Network {
     /// What the network carries.
     type Message;
@@ -536,10 +563,9 @@ impl<M, R> VirtualNetwork<M, R> {
 
     /// Gives the run `faults` to meet, in place of whatever it was given before.
     ///
-    /// This takes nodes rather than making them, so it comes after they have been added — a fault
-    /// names the link it is about, and an address only exists once [`Self::add_node`] has handed one
-    /// out. A fault naming a node this network does not have applies to nothing, in the same way a
-    /// message addressed to one goes nowhere.
+    /// The nodes a schedule names can be added before this or after it. A fault naming a node this
+    /// network does not have applies to nothing, in the same way a message addressed to one goes
+    /// nowhere.
     ///
     /// The wire asks the schedule what is true at the instant it is sending, so the faults cost the
     /// run nothing and show up in its history only through what they did to its messages. A
@@ -597,31 +623,10 @@ impl<M: Clone, R: Rng> Network for Endpoint<M, R> {
             let mut inboxes = self.inboxes.borrow_mut();
             match sent {
                 Sent::Nothing => return,
-                Sent::Once(at) => inboxes.file(
-                    to,
-                    at,
-                    Delivery {
-                        sender: self.id,
-                        message,
-                    },
-                ),
+                Sent::Once(at) => inboxes.file(to, at, Delivery::new(self.id, message)),
                 Sent::Twice(first, second) => {
-                    inboxes.file(
-                        to,
-                        first,
-                        Delivery {
-                            sender: self.id,
-                            message: message.clone(),
-                        },
-                    );
-                    inboxes.file(
-                        to,
-                        second,
-                        Delivery {
-                            sender: self.id,
-                            message,
-                        },
-                    );
+                    inboxes.file(to, first, Delivery::new(self.id, message.clone()));
+                    inboxes.file(to, second, Delivery::new(self.id, message));
                 }
             }
             inboxes.take_waiting(to)

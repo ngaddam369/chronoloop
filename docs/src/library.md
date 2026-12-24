@@ -6,8 +6,8 @@ You can run a control loop of your own under chronoloop, judge it, sweep it and 
 
 - **Your code must use chronoloop's traits.** Existing `tokio` code does not run unmodified. Your loop asks for the time, for random values and for messages through the `Clock`, `Rng` and `Network` traits.
 - **The command line does not know your system.** Its commands run only the built-in systems. You call the library from a test or a program of your own.
-- **A `Repro` cannot name your system.** A repro file names `quorum` or `reconciler` and nothing else. You can still save the parts: the seed, the `FaultSchedule` and the `Outcome` each write themselves as text, and the last two read back. The easiest way to write a schedule is as text, because a `NodeId` exists only once a node has been added.
-- **`Network` works only in simulation.** Receiving hands back a `Delivery`, which code outside the crate cannot create, so you cannot implement `Network` over a real connection. [Running the same loop for real](#running-the-same-loop-for-real) shows a way around it.
+- **A `Repro` cannot name your system.** A repro file names `quorum` or `reconciler` and nothing else. You can still save the parts: the seed, the `FaultSchedule` and the `Outcome` each write themselves as text, and the last two read back.
+- **chronoloop only simulates.** It has no clock or network for production. The same loop can run there if you implement the traits for it. [Running the same loop for real](#running-the-same-loop-for-real) shows how.
 - **The crate is version 0.1.0 and is not on crates.io.** Depend on it by its git address:
 
 ```toml
@@ -133,7 +133,39 @@ A fork runs the system again and changes the seed partway through. To support it
 
 ## Running the same loop for real
 
-`Network` cannot be implemented outside chronoloop. If the same loop also has to run in production, give it a trait of its own that names the calls it makes:
+The loop asks for a `Clock` and a `Network` and does not know which ones it has. So it can also run in production, over a clock and a network that you write. Such a run is not repeatable, because nothing in it comes from a seed.
+
+There are two ways to do it.
+
+### Implement `Network`
+
+This fits a loop whose real transport carries messages. Here is a loop and its server, written against the traits:
+
+```rust
+{{#include ../../examples/real_network.rs:loop}}
+```
+
+This is `Network` over UDP sockets:
+
+```rust
+{{#include ../../examples/real_network.rs:real}}
+```
+
+`Delivery::new` makes what `recv` hands back, and `NodeId::from_index` makes the addresses. The real clock is shorter, and is in the complete program, [`examples/real_network.rs`](https://github.com/ngaddam369/chronoloop/blob/master/examples/real_network.rs). It runs the same loop both ways:
+
+```console
+$ cargo run -q --example real_network
+simulated:
+node 1 says 3 replicas are running
+over UDP:
+node 1 says 3 replicas are running
+```
+
+To keep it short, the example checks its sockets every millisecond. In production you would use your async runtime's sockets and timers instead.
+
+### Write a trait of your own
+
+This fits a loop that makes calls to a client, as a Kubernetes operator does. Name the calls in a trait:
 
 ```rust
 {{#include ../../examples/own_trait.rs:trait}}

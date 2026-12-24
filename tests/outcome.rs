@@ -7,11 +7,9 @@
 //! have to go and work out for themselves?
 //!
 //! The schedule is built by **reading one back from the text a schedule is written in**, rather
-//! than by naming nodes in Rust. A node has no public constructor — `VirtualNetwork::add_node` is
-//! the only source of an address from outside the crate — so the written form is the way in, and it
-//! is the same way a reduced schedule will arrive from a file. That is the argument
-//! `tests/fault.rs` already makes: a schedule that only ever agreed with itself inside one process
-//! says nothing about what a file holds.
+//! than by naming nodes in Rust, because that is the way a reduced schedule will arrive: from a
+//! file. That is the argument `tests/fault.rs` already makes: a schedule that only ever agreed with
+//! itself inside one process says nothing about what a file holds.
 
 use chronoloop::fault::FaultSchedule;
 use chronoloop::outcome::{Outcome, Reason};

@@ -1825,8 +1825,7 @@ mod tests {
 
     /// A schedule read back from the text it is written in, failing the test rather than returning.
     ///
-    /// A node has no public constructor, so the written form is how a schedule arrives from outside
-    /// the crate — and it is how one arrives at these commands too.
+    /// The written form is how a schedule arrives at these commands.
     fn faults(text: &str) -> FaultSchedule {
         text.parse()
             .unwrap_or_else(|e| panic!("a test schedule is a schedule: {e}"))
