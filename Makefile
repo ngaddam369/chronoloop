@@ -1,6 +1,6 @@
 CRATE := chronoloop
 
-.PHONY: build fmt lint test bench audit verify local-validation clean
+.PHONY: build fmt lint test bench audit verify local-validation docs-build clean
 
 ## build: compile the crate and all its targets
 build:
@@ -47,6 +47,10 @@ verify: fmt build lint test audit
 local-validation:
 	cargo test --lib --bins --tests -- --include-ignored
 	cargo test --lib --bins --tests --release -- --include-ignored
+
+## docs-build: build the guide into docs/book (needs mdbook and mdbook-mermaid)
+docs-build:
+	mdbook build docs
 
 ## clean: remove build artifacts
 clean:

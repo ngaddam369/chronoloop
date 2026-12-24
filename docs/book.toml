@@ -1,0 +1,15 @@
+[book]
+title = "chronoloop"
+authors = ["Nihar Gaddam"]
+language = "en"
+src = "src"
+
+[preprocessor.mermaid]
+command = "mdbook-mermaid"
+
+[output.html]
+additional-js = ["mermaid.min.js", "mermaid-init.js"]
+git-repository-url = "https://github.com/ngaddam369/chronoloop"
+
+[output.html.playground]
+runnable = false
