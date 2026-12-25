@@ -15,6 +15,11 @@ mod common;
 
 use common::{entry, finish};
 
+#[path = "common/outlived.rs"]
+mod outlived;
+
+use outlived::taken_up_after_a_stall;
+
 const SECOND: u64 = 1_000_000_000;
 const BACKOFF_SECS: [u64; 3] = [1, 2, 4];
 const WATCHDOG_SECS: u64 = 5;
@@ -186,6 +191,15 @@ fn a_deadline_abandoned_mid_run_never_wakes_the_task_that_walked_away() {
     // it would wake the worker at thirty seconds as well, and the settle — the only wait it has
     // outstanding by then — would be polled there too, while the history above stayed as it is.
     assert_eq!(polls, [7 * SECOND, settled_at]);
+}
+
+#[test]
+fn a_sleep_taken_up_after_a_stalled_run_still_ends_at_its_deadline() {
+    let mut executor = Executor::new();
+    let sleep = executor.handle().sleep(Duration::from_secs(DEADLINE_SECS));
+
+    let ((), ended_at) = taken_up_after_a_stall(&mut executor, sleep);
+    assert_eq!(ended_at, DEADLINE_SECS * SECOND);
 }
 
 #[test]

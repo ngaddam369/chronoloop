@@ -121,6 +121,11 @@ impl Handle {
         self.shared.borrow_mut().queue.push(at, waker)
     }
 
+    /// Whether the wake-up named by `id` is still to be delivered.
+    pub(crate) fn is_scheduled(&self, id: EventId) -> bool {
+        self.shared.borrow().queue.contains(id)
+    }
+
     /// Calls off the wake-up named by `id`, dropping the waker it was holding.
     ///
     /// A wake-up that has already been delivered, or already been called off, is left alone: a
@@ -190,12 +195,13 @@ impl Future for Sleep {
             self.disarm();
             return Poll::Ready(());
         }
-        // Re-arm only when the stored waker would not wake this task, so being polled again
-        // before the deadline leaves one timer in the queue rather than two.
-        let armed = self
-            .registered
-            .as_ref()
-            .is_some_and(|(_, waker)| waker.will_wake(cx.waker()));
+        // Re-arm only when the stored waker would not wake this task or its timer has gone, so
+        // being polled again before the deadline leaves one timer in the queue rather than two. The
+        // queue is asked because a timer can fire without the clock reaching the deadline, when
+        // whoever it woke had already finished.
+        let armed = self.registered.as_ref().is_some_and(|(id, waker)| {
+            waker.will_wake(cx.waker()) && self.handle.is_scheduled(*id)
+        });
         if !armed {
             // A waker that would not wake this task is of no use, and neither is the timer holding
             // it: call that one off rather than leaving it to fire beside its replacement.
@@ -455,7 +461,9 @@ impl Executor {
     ///
     /// The clock moves only to an instant that an unfinished task is woken at. An event that wakes
     /// nobody, because the task that scheduled it has finished, is passed over. It makes no
-    /// difference whether that task finished in this run or in an earlier run of this executor.
+    /// difference whether that task finished in this run or in an earlier run of this executor. A
+    /// wait that outlives such a task may find its own wake-up gone, and schedules another when it is
+    /// next polled.
     ///
     /// Events still queued when the final task finishes are left where they are, so the instant the
     /// run ends at is the instant the work ended at.
@@ -1163,6 +1171,67 @@ mod tests {
         // A second timer left over from the re-arm would wake the task again at the deadline, and
         // the wait that follows would be polled twice there.
         assert_eq!(*polls.borrow(), [DEADLINE, DEADLINE + 10]);
+    }
+
+    #[test]
+    fn a_wait_polled_again_before_its_deadline_keeps_its_place_in_the_order() {
+        // Two waits for one instant end in the order they were armed. The first is polled again at
+        // 10, by the work it is racing, and arming it afresh there would put it behind the second.
+        let log: Log = Log::default();
+        let mut executor = Executor::new();
+        let handle = executor.handle();
+        let raced = Rc::clone(&log);
+        executor.spawn(async move {
+            let work = async {
+                handle.sleep_until(t(10)).await;
+                core::future::pending::<()>().await;
+            };
+            let outcome = handle.timeout(Duration::from_nanos(50), work).await;
+            assert!(outcome.is_err(), "the work never finishes");
+            let now = handle.now().as_nanos();
+            raced.borrow_mut().push((now, "raced wake".to_owned()));
+        });
+        spawn_sleeper(&mut executor, "waits", &[50], &log);
+
+        assert_eq!(executor.run(), Ok(()));
+        assert_eq!(
+            *log.borrow(),
+            entries(&[(50, "raced wake"), (50, "waits wake"), (50, "waits done")])
+        );
+    }
+
+    #[test]
+    fn a_wait_whose_timer_a_stalled_run_used_up_arms_another() {
+        // The first task arms the wait and finishes, so its timer fires with nobody to hear it and
+        // the clock stays where it is. The wait is then polled again through the very same waker,
+        // which on its own says that nothing has changed.
+        let mut executor = Executor::new();
+        let handle = executor.handle();
+        let wait = Rc::new(RefCell::new(Box::pin(handle.sleep_until(t(50)))));
+        let forward = Arc::new(Forward(Mutex::new(None)));
+        let waker = Waker::from(Arc::clone(&forward));
+        let poll_wait = move |cx: &mut Context<'_>| {
+            *forward.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(cx.waker().clone());
+            wait.borrow_mut()
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+        };
+
+        let arm = poll_wait.clone();
+        executor.spawn(core::future::poll_fn(move |cx| {
+            assert!(arm(cx).is_pending(), "the deadline is still ahead");
+            Poll::Ready(())
+        }));
+        let parked = executor.spawn(core::future::pending::<()>()).id();
+        let stalled = Err(ExecutorError::Stalled {
+            pending: vec![parked],
+        });
+        assert_eq!(executor.run(), stalled);
+        assert_eq!(handle.now(), VirtualTime::ZERO);
+
+        executor.spawn(core::future::poll_fn(poll_wait));
+        assert_eq!(executor.run(), stalled, "only the parked task is left");
+        assert_eq!(handle.now().as_nanos(), 50);
     }
 
     #[test]

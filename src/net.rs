@@ -713,13 +713,13 @@ impl<M> Future for Recv<M> {
         }
 
         // Re-aim only when the timer is no longer pointed at the earliest arrival — a send may have
-        // put something on the wire that lands sooner — or when the waker it holds would not wake
-        // whoever is polling now. Otherwise leave it where it is, rather than replacing a good
-        // timer with an equivalent one.
-        let aimed = this
-            .armed
-            .as_ref()
-            .is_some_and(|(at, _, waker)| Some(*at) == next && waker.will_wake(cx.waker()));
+        // put something on the wire that lands sooner — when the waker it holds would not wake
+        // whoever is polling now, or when it has fired already, for somebody who had finished.
+        // Otherwise leave it where it is, rather than replacing a good timer with an equivalent
+        // one.
+        let aimed = this.armed.as_ref().is_some_and(|(at, id, waker)| {
+            Some(*at) == next && waker.will_wake(cx.waker()) && this.clock.is_scheduled(*id)
+        });
         if !aimed {
             this.disarm();
             if let Some(at) = next {
@@ -745,14 +745,16 @@ impl<M> Future for Recv<M> {
 mod tests {
     use core::future::Future;
     use core::ops::RangeInclusive;
-    use core::task::Poll;
+    use core::task::{Context, Poll, Waker};
     use core::time::Duration;
     use std::cell::RefCell;
     use std::collections::VecDeque;
     use std::rc::Rc;
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::task::Wake;
 
     use super::*;
-    use crate::executor::Executor;
+    use crate::executor::{Executor, ExecutorError};
     use crate::fault::{Fault, FaultSchedule, Window};
     use crate::rng::SeededRng;
 
@@ -843,6 +845,25 @@ mod tests {
                 ));
             }
         });
+    }
+
+    /// One waker that outlives the tasks polling through it, waking whichever of them polled last.
+    #[derive(Default)]
+    struct Relay(Mutex<Option<Waker>>);
+
+    impl Relay {
+        fn pass_to(&self, waker: &Waker) {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker.clone());
+        }
+    }
+
+    impl Wake for Relay {
+        fn wake(self: Arc<Self>) {
+            let last = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(waker) = last {
+                waker.wake();
+            }
+        }
     }
 
     /// Runs `executor` to completion, failing the test rather than returning an error.
@@ -1160,6 +1181,93 @@ mod tests {
 
         let ended_at = finish(&mut executor);
         assert_eq!(ended_at, 10, "the run ends where its work ended");
+    }
+
+    #[test]
+    fn a_wait_polled_again_before_an_arrival_keeps_its_place_in_the_order() {
+        // A message and a deadline fall at one instant, and the wait for the message was aimed
+        // there first. It is polled again halfway, and aiming it afresh there would put it second.
+        let mut executor = Executor::new();
+        let script = Scripted::new(&[false, false], &[20 * MILLIS]);
+        let network = VirtualNetwork::new(executor.handle(), script).with_default_link(ordinary());
+        let alice = network.add_node();
+        let bob = network.add_node();
+        alice.send(bob.id(), "hello");
+
+        let order = Rc::new(RefCell::new(Vec::new()));
+        let (clock, first) = (executor.handle(), Rc::clone(&order));
+        executor.spawn(async move {
+            let mut waiting = Box::pin(bob.recv());
+            let mut halfway = Box::pin(clock.sleep(Duration::from_millis(10)));
+            let mut nudged = false;
+            core::future::poll_fn(|cx| {
+                nudged = nudged || halfway.as_mut().poll(cx).is_ready();
+                waiting.as_mut().poll(cx)
+            })
+            .await;
+            assert!(
+                nudged,
+                "the wait was polled again before the message landed"
+            );
+            first.borrow_mut().push("message");
+        });
+        let (clock, second) = (executor.handle(), Rc::clone(&order));
+        executor.spawn(async move {
+            clock.sleep(Duration::from_millis(20)).await;
+            second.borrow_mut().push("deadline");
+        });
+
+        assert_eq!(finish(&mut executor), 20 * MILLIS);
+        assert_eq!(*order.borrow(), ["message", "deadline"]);
+    }
+
+    #[test]
+    fn a_wait_whose_timer_a_stalled_run_used_up_aims_another() {
+        // The first task aims the wait at the arrival and finishes, so the timer fires with nobody
+        // to hear it and the message is still to land. The wait is then polled again through the
+        // very same waker and aimed at the very same instant, so only the queue can say that the
+        // timer is gone.
+        let mut executor = Executor::new();
+        let script = Scripted::new(&[false, false], &[20 * MILLIS]);
+        let network = VirtualNetwork::new(executor.handle(), script).with_default_link(ordinary());
+        let alice = network.add_node();
+        let bob = network.add_node();
+        alice.send(bob.id(), "hello");
+
+        let wait = Rc::new(RefCell::new(Box::pin(bob.recv())));
+        let relay = Arc::new(Relay::default());
+        let waker = Waker::from(Arc::clone(&relay));
+        let poll_wait = move |cx: &mut Context<'_>| {
+            relay.pass_to(cx.waker());
+            wait.borrow_mut()
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+        };
+
+        let aim = poll_wait.clone();
+        executor.spawn(core::future::poll_fn(move |cx| {
+            assert!(aim(cx).is_pending(), "nothing has arrived yet");
+            Poll::Ready(())
+        }));
+        let parked = executor.spawn(core::future::pending::<()>()).id();
+        let stalled = Err(ExecutorError::Stalled {
+            pending: vec![parked],
+        });
+        assert_eq!(executor.run(), stalled);
+        assert_eq!(executor.handle().now(), VirtualTime::ZERO);
+
+        let log = Log::default();
+        let (clock, taken) = (executor.handle(), Rc::clone(&log));
+        executor.spawn(async move {
+            let delivery = core::future::poll_fn(poll_wait).await;
+            taken.borrow_mut().push((
+                clock.now().as_nanos(),
+                delivery.sender(),
+                *delivery.message(),
+            ));
+        });
+        assert_eq!(executor.run(), stalled, "only the parked task is left");
+        assert_eq!(*log.borrow(), [(20 * MILLIS, alice.id(), "hello")]);
     }
 
     #[test]

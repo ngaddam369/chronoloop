@@ -26,6 +26,11 @@ use chronoloop::history::{Entry, Recorder};
 use chronoloop::net::{Delivery, Link, Network, NodeId, Odds, VirtualNetwork};
 use chronoloop::rng::{Rng, SeededRng};
 
+#[path = "common/outlived.rs"]
+mod outlived;
+
+use outlived::taken_up_after_a_stall;
+
 const SECOND: u64 = 1_000_000_000;
 
 /// How many followers the coordinator asks.
@@ -446,4 +451,20 @@ fn an_address_written_down_is_the_one_a_network_hands_out() {
     for index in 0..3 {
         assert_eq!(network.add_node().id(), NodeId::from_index(index));
     }
+}
+
+#[test]
+fn a_message_waited_for_again_after_a_stalled_run_still_lands() {
+    // The wire takes one second and no other, so the instant the message lands at is known without
+    // asking the network for it.
+    let mut executor = Executor::new();
+    let network: VirtualNetwork<&'static str, SeededRng> =
+        VirtualNetwork::new(executor.handle(), SeededRng::from_seed(7))
+            .with_default_link(Link::new(Duration::from_secs(1)..=Duration::from_secs(1)));
+    let (sender, receiver) = (network.add_node(), network.add_node());
+    sender.send(receiver.id(), "hello");
+
+    let (delivery, landed_at) = taken_up_after_a_stall(&mut executor, receiver.recv());
+    assert_eq!(delivery.into_message(), "hello");
+    assert_eq!(landed_at, SECOND);
 }

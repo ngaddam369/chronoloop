@@ -95,6 +95,14 @@ impl<E> EventQueue<E> {
             .map(|(EventId { at, .. }, event)| Scheduled { at, event })
     }
 
+    /// Returns `true` if the event named by `id` is still waiting to fire.
+    ///
+    /// Once it has fired or been cancelled this is `false` for good, since an identifier never
+    /// names a later event.
+    pub fn contains(&self, id: EventId) -> bool {
+        self.pending.contains_key(&id)
+    }
+
     /// Takes the event named by `id` back out of the queue, returning it.
     ///
     /// Returns `None` if that event has already fired or already been cancelled, so cancelling a
@@ -320,6 +328,22 @@ mod tests {
 
         assert_eq!(queue.cancel(first), None);
         assert_eq!(drain(&mut queue), [(10, "pushed after the cancel")]);
+    }
+
+    #[test]
+    fn an_event_is_held_until_it_fires_or_is_cancelled() {
+        let mut queue = EventQueue::new();
+        let fires = queue.push(t(10), "a");
+        let cancelled = queue.push(t(10), "b");
+        let stays = queue.push(t(10), "c");
+        let held = |queue: &EventQueue<_>| [fires, cancelled, stays].map(|id| queue.contains(id));
+        assert_eq!(held(&queue), [true, true, true]);
+
+        assert_eq!(queue.pop().map(|s| s.event), Some("a"));
+        assert_eq!(held(&queue), [false, true, true]);
+
+        assert_eq!(queue.cancel(cancelled), Some("b"));
+        assert_eq!(held(&queue), [false, false, true]);
     }
 
     #[test]
