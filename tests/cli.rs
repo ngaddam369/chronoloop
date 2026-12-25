@@ -1143,14 +1143,55 @@ step 13 -> step 14
 ~ coordinator.round 2 -> 3
 ";
 
+/// A reconciler repro whose controller is never heard, written by hand: the faults `hunt` draws are
+/// over well before the last pass, and break none of the seeds it has been run over.
+const NEVER_HEARD: &str = "\
+chronoloop repro reconciler seed 5
+failed at step 4: did not converge
+chronoloop faults
+partition on node 0 -> node 1 from 0.000000000s until forever
+";
+
+/// What `explain` says of `NEVER_HEARD`, recorded from an actual run.
+///
+/// Both databases are wanted and neither exists in any region, which is what never hearing the
+/// controller comes to. The step itself is the last change to what is wanted.
+const NEVER_HEARD_EXPLAINED: &str = "\
+seed 5: failed at step 4: did not converge
+
+step 4 23.000000000s 173fdac6527cb3502dac432d4c85da7bcdc2223adeb0ee96518bc6626708b536 users wanted with primary east and standbys south
+orders.east-wanted \"primary\"
+orders.lost false
+orders.south-wanted \"standby\"
+users.east-wanted \"primary\"
+users.lost false
+users.south-wanted \"standby\"
+
+step 3 -> step 4
+~ users.east-wanted \"standby\" -> \"primary\"
++ users.south-wanted \"standby\"
+- users.west-wanted \"primary\"
+";
+
 #[test]
 fn explaining_a_repro_shows_the_step_it_fails_at_and_what_that_step_changed() {
-    // Only the coordinator's repros can be pinned here. The reconciler is read and run by the same
-    // path, but no seed of it fails, so there is no failing step of its own to show.
-    let path = scratch_file("explained.repro", REPRO);
-    let explained = chronoloop(&["explain", arg(&path)]);
-    assert!(explained.status.success(), "{}", stderr(&explained));
-    assert_eq!(stdout(&explained), EXPLAINED);
+    // One repro of each system the command reads. Each system writes down resources of its own, so
+    // a repro run against the other one shows another world or no failure at all.
+    let cases = [
+        ("quorum", REPRO, EXPLAINED),
+        ("reconciler", NEVER_HEARD, NEVER_HEARD_EXPLAINED),
+    ];
+    for (system, repro, want) in cases {
+        let path = scratch_file(&format!("explained-{system}.repro"), repro);
+        let explained = chronoloop(&["explain", arg(&path)]);
+        assert!(
+            explained.status.success(),
+            "{system}: {}",
+            stderr(&explained)
+        );
+        assert_eq!(stdout(&explained), want, "{system}");
+        assert_eq!(stderr(&explained), "", "{system}");
+    }
 }
 
 #[test]
